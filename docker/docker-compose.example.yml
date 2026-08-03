@@ -1,0 +1,33 @@
+services:
+  influxdb:
+    image: influxdb:2
+    container_name: sentinel-influxdb
+    restart: unless-stopped
+    ports:
+      - "8086:8086"
+    volumes:
+      - /share/Container/sentinel-metrics/influxdb-data:/var/lib/influxdb2
+      - /share/Container/sentinel-metrics/influxdb-config:/etc/influxdb2
+
+  telegraf:
+    image: telegraf:1.36
+    container_name: sentinel-telegraf
+    restart: unless-stopped
+    depends_on:
+      - influxdb
+    volumes:
+      - /share/Container/sentinel-telegraf/telegraf.conf:/etc/telegraf/telegraf.conf:ro
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: sentinel-grafana
+    restart: unless-stopped
+    depends_on:
+      - influxdb
+    ports:
+      - "3002:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+
+volumes:
+  grafana-data:
