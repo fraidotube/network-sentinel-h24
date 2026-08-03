@@ -6,6 +6,4 @@ Componenti attuali: Uptime Kuma, InfluxDB 2, Telegraf, Grafana, SNMPv3 QNAP e no
 
 Prossimi moduli: switch D-Link, FRITZ!Box via TR-064, inventario dinamico, rilevamento nuovi dispositivi, watchdog esterno e app mobile.
 
-## Sicurezza
 
-Non inserire mai password, token, Chat ID, credenziali SNMP, IP pubblici o backup contenenti segreti.
