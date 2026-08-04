@@ -47,14 +47,6 @@ Uptime Kuma è gestito separatamente.
 
 ## Sicurezza
 
-Non inserire nel repository:
-
-- password;
-- token;
-- chat ID reali;
-- file JSON presenti nella directory persistente `/data`;
-- inventario reale dei dispositivi.
-
 Gli esempi in `examples/` contengono esclusivamente dati fittizi.
 
 ## Controllo accesso Internet
