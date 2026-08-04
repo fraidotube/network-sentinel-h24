@@ -1,0 +1,9 @@
+{
+  "authorized_hosts": {
+    "AA:BB:CC:DD:EE:FF": {
+      "nickname": "ExampleDevice",
+      "registered_at": "2026-08-04T19:00:00+02:00"
+    }
+  },
+  "_comment": "Example only. Do not commit real household device data."
+}
