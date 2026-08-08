@@ -1,0 +1,20 @@
+﻿/.gradle
+/.kotlin
+/captures/
+/local.properties
+GeneratedPluginRegistrant.java
+.cxx/
+
+# Build/runtime
+/app/debug
+/app/profile
+/app/release
+/build/
+
+# Local IDE
+*.iml
+
+# Signing secrets
+key.properties
+**/*.keystore
+**/*.jks

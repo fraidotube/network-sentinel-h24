@@ -1,81 +1,46 @@
-# Network Sentinel H24
+﻿# Network Sentinel H24
 
-Sistema locale di monitoraggio e controllo della rete domestica basato su QNAP Container Station, InfluxDB, Telegraf, Grafana, FRITZ!Box TR-064 e Telegram.
+Network Sentinel H24 è il sistema di monitoraggio e gestione della rete sviluppato nel progetto omonimo.
 
-## Versione corrente
+## Baseline congelata
 
-**v4.0 — Device Control**
+Data freeze: 08/08/2026
 
-Funzioni principali:
+### Core
+- Sentinel API: 6.26-alpha1
+- Event Monitor: 1.18.0
+- FRITZ Collector: 4.8.0
+- Telegram Bot: 4.8.0
+- Reachability: 1.0.1
+- Kuma Bridge: 1.3.0
+- Maintenance: 1.0.0
 
-- raccolta dati FRITZ!Box verso InfluxDB;
-- inventario dei dispositivi reali con filtro dei record sintetici o non validi;
-- registrazione, nickname e rimozione dei dispositivi;
-- menu Telegram a pulsanti;
-- elenco dispositivi registrati, sconosciuti e online;
-- blocco e ripristino dell'accesso Internet tramite FRITZ!Box TR-064;
-- conferma e verifica delle operazioni;
-- modalità emergenza persistente;
-- salvataggio e ripristino dello stato dei blocchi;
-- notifiche di cambio stato per dispositivi selezionati.
+### App
+- Android: 1.0.0+90
+- WireGuard manuale e automatico verificati
+- Fast access probe verificato
+- Core e feature set app congelati
 
-## Architettura
+## Struttura repository
 
-Servizi principali:
+- `app/` — sorgenti Flutter/Android
+- `services/` — servizi backend/core congelati
+- `config/` — Compose e configurazioni template
+- `docs/freeze/` — baseline e documenti di freeze
+- `docs/handoff/` — documentazione per il passaggio al Web Panel
 
-- `sentinel-influxdb`
-- `sentinel-telegraf`
-- `sentinel-grafana`
-- `sentinel-fritz-influx`
-- `sentinel-telegram-bot`
+## Regola architetturale
 
-Uptime Kuma è gestito separatamente.
+Event Monitor resta l'unica autorità per correlation, severity, lifecycle e notifiche autonome.
 
-## Installazione
-
-1. Copiare i file nella cartella usata come build context del progetto.
-2. Compilare nel `docker-compose.yml` i placeholder relativi a:
-   - password FRITZ!Box;
-   - token InfluxDB;
-   - token Telegram;
-   - chat ID Telegram.
-3. Ricreare l'applicazione Compose.
-4. Verificare nei log:
-   - `Sentinel FRITZ!Box → InfluxDB v4.0 avviato`
-   - `Sentinel Telegram Bot v4.0 avviato`
-5. Inviare `/menu` al bot.
+Il pannello web futuro sarà esclusivamente un management layer.
 
 ## Sicurezza
 
-Gli esempi in `examples/` contengono esclusivamente dati fittizi.
-
-## Controllo accesso Internet
-
-Il bot usa il servizio TR-064 `X_AVM-DE_HostFilter1` e le azioni:
-
-- `GetWANAccessByIP`
-- `DisallowWANAccessByIP`
-
-Il controllo riguarda l'accesso WAN del dispositivo identificato tramite IPv4.
-
-## Modalità emergenza
-
-La modalità emergenza:
-
-- consente Internet ai dispositivi con IPv4 valido;
-- sospende le notifiche relative ai nuovi dispositivi;
-- mantiene attivi monitoraggio, raccolta dati e dashboard;
-- conserva una fotografia degli stati precedenti;
-- permette di ripristinare i blocchi oppure lasciare tutto consentito.
-
-## Roadmap
-
-- monitoraggio esterno del NAS tramite heartbeat;
-- Wake-on-LAN e accensione dispositivi dal bot Telegram;
-- interfaccia unica web/mobile;
-- ampliamento metriche FRITZ!Box;
-- analisi di rete avanzata.
-
-## Autore
-
-Fraido
+Il repository non deve contenere:
+- sentinel.env reale
+- API key/token/password
+- profili WireGuard reali
+- private key/PSK
+- Firebase private credentials
+- database/runtime data

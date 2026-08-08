@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "755809228189",
+    "project_id": "network-sentinel-h24-c3a9e",
+    "storage_bucket": "network-sentinel-h24-c3a9e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:755809228189:android:327926d433258260278b74",
+        "android_client_info": {
+          "package_name": "it.fraido.network_sentinel"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDWBcQml52bafVniVkgjdEXGNpul6DOxHQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

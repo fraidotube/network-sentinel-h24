@@ -1,8 +1,0 @@
-{
-  "devices": {
-    "AA:BB:CC:DD:EE:FF": {
-      "nickname": "ExamplePC",
-      "enabled": true
-    }
-  }
-}

@@ -1,3 +1,0 @@
-fritzconnection==1.15.1
-influxdb-client==1.49.0
-python-telegram-bot[job-queue]==21.10

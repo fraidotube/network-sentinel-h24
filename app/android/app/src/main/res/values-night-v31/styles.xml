@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowSplashScreenBackground">#07132C</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_pepe</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#031129</item>
+        <item name="android:navigationBarColor">#031129</item>
+    </style>
+
+    <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">#031129</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#031129</item>
+        <item name="android:navigationBarColor">#031129</item>
+    </style>
+</resources>

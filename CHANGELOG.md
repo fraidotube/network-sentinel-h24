@@ -1,37 +1,27 @@
-# Changelog
+﻿# Changelog
 
-## v4.0.0 — 2026-08-04
+## V1 Frozen — 08/08/2026
 
-- aggiunto menu Telegram a pulsanti;
-- aggiunte liste dei dispositivi registrati, sconosciuti e online;
-- aggiunta scheda dettagliata per singolo dispositivo;
-- aggiunte registrazione, nickname, rinomina e rimozione;
-- aggiunto blocco e ripristino Internet via TR-064;
-- aggiunta verifica dello stato WAN dopo ogni operazione;
-- aggiunta modalità emergenza persistente;
-- aggiunto salvataggio dello stato precedente dei blocchi;
-- aggiunta scelta tra ripristino dei blocchi e ritorno normale con rete aperta;
-- mantenute le notifiche di cambio stato dei dispositivi configurati;
-- mantenuti i filtri per record sintetici e MAC non validi.
+### Core
+- Core Network Sentinel congelato e verificato.
+- API 6.26-alpha1.
+- Event Monitor 1.18.0.
+- Collector FRITZ 4.8.0.
+- Reachability 1.0.1.
+- Kuma Bridge 1.3.0.
+- Maintenance 1.0.0.
 
-## v3.4.0
+### App
+- Alpha90 / 1.0.0+90.
+- WireGuard manuale.
+- WireGuard automatico fuori LAN.
+- Fast probe `/health`.
+- Lifecycle VPN auto-managed.
+- Header definitivo.
+- Home cleanup.
+- Build APK release completata e verificata.
 
-- aggiunte notifiche persistenti online/offline per dispositivi selezionati;
-- introdotti `device_states.json` e cache persistente delle notifiche.
-
-## v3.3.0
-
-- esclusi MAC sintetici `FA:CE:*`;
-- esclusi indirizzi multicast/group e record non validi;
-- esclusi host generici `Switch` privi di IPv4.
-
-## v3.2.0
-
-- corretta l'inizializzazione della Telegram JobQueue;
-- aggiunta dipendenza APScheduler tramite extra `job-queue`.
-
-## v3.0.0
-
-- aggiunta whitelist strutturata con nickname;
-- aggiunti pulsanti Telegram per autorizzazione e gestione iniziale;
-- aggiunti comandi di elenco e revoca.
+### Freeze
+- CORE FROZEN.
+- APP FEATURE FROZEN.
+- Prossimo sviluppo: Web Panel amministrativo.

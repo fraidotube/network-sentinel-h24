@@ -1,11 +1,43 @@
-__pycache__/
-*.py[cod]
+﻿# ============================================================
+# Network Sentinel H24 - V1 frozen repository
+# ============================================================
+
+# ----- Secrets / environment -----
 .env
 .env.*
+!.env.example
+
+sentinel.env
+**/sentinel.env
+**/*.env
+!**/*.env.example
+!config/telegraf/telegraf.conf.env
+
+*.pem
+*.key
+*.p12
+*.pfx
+key.properties
+**/*.keystore
+**/*.keystore.*
+**/*.jks
+
+# WireGuard real profiles
+*.conf
+!config/telegraf/*.conf
+
+# ----- Runtime / databases -----
 data/
+**/data/
+*.db
+*.sqlite
+*.sqlite3
 *.log
-*.zip
-.DS_Store
+logs/
+**/logs/
+backups/
+**/backups/
+
 authorized_hosts.json
 pending_devices.json
 telegram_notified.json
@@ -14,3 +46,41 @@ device_states.json
 state_notification_cache.json
 system_mode.json
 emergency_snapshot.json
+
+# ----- Python -----
+__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# ----- Flutter / Dart -----
+.dart_tool/
+**/.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+build/
+**/build/
+coverage/
+
+# ----- Android / Gradle runtime -----
+**/.gradle/
+**/.kotlin/
+**/local.properties
+**/*.iml
+**/captures/
+**/.cxx/
+
+# ----- IDE / OS -----
+.idea/
+.vscode/
+desktop.ini
+.DS_Store
+Thumbs.db
+
+# ----- Temporary archives -----
+*.zip
+*.rar
+*.7z
+*.tar
+*.tar.gz
