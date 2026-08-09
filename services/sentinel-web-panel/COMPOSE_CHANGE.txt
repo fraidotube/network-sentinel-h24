@@ -1,0 +1,1 @@
+Aggiornare solo sentinel-web-panel da v0.11.1-alpha1 a v0.12.0-alpha1.

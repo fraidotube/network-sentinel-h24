@@ -1,0 +1,51 @@
+{% include '_shell_top.html' %}
+<section class="hero"><div><p class="eyebrow">CONFIGURAZIONE</p><h2>Configurazione</h2><p class="muted">Impostazioni generali e modalità operative.</p></div></section>
+{% if result_message %}<div class="alert {{ 'alert-success' if result_ok else 'alert-warning' }}">{{ result_message }}</div>{% endif %}
+<section class="grid grid-2">
+  <article class="card">
+    <p class="card-label">MODALITÀ NOTTURNA</p><h3>Quiet Mode</h3>
+    {% if not quiet_available or not quiet %}<p class="muted">Stato non verificabile. Nessuna modifica disponibile.</p>{% else %}
+    <p class="muted">Il monitoraggio resta attivo; vengono sospese le notifiche previste dalla modalità notturna.</p>
+    <div class="kv"><div><dt>Stato corrente</dt><dd>{{ 'Attiva' if quiet.enabled else 'Disattiva' }}</dd></div><div><dt>Aggiornato</dt><dd>{{ format_datetime(quiet.updated_at) }}</dd></div></div>
+    <form class="control-form" method="post" action="/configuration/quiet">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="enabled" value="{{ 'false' if quiet.enabled else 'true' }}">
+      <button type="submit" class="primary">{{ 'Disattiva Quiet Mode' if quiet.enabled else 'Attiva Quiet Mode' }}</button>
+    </form>
+    {% endif %}
+  </article>
+  <article class="card">
+    <p class="card-label">SICUREZZA</p><h3>Protezione operazioni</h3>
+    <div class="kv"><div><dt>Monitoraggio</dt><dd>Attivo</dd></div><div><dt>Gestione eventi</dt><dd>Event Monitor</dd></div><div><dt>Credenziali servizi</dt><dd>Protette sul server</dd></div><div><dt>Protezione richieste</dt><dd>Attiva</dd></div><div><dt>Registro attività</dt><dd>Attivo</dd></div></div>
+  </article>
+</section>
+<div class="section-head"><div><p class="eyebrow">MODALITÀ SISTEMA</p><h3>Emergenza</h3></div></div>
+<section class="grid grid-2">
+  <article class="card"><p class="card-label">STATO CORRENTE</p><h3>{{ system_mode.mode if system_mode_available and system_mode else 'Non verificabile' }}</h3><p class="muted">La modalità emergenza applica le regole di protezione configurate.</p></article>
+  <article class="card">
+  {% if system_mode_available and system_mode %}
+    {% if system_mode.mode == 'emergency' %}
+    <h3>Ripristina modalità normale</h3><form class="control-form" method="post" action="/configuration/normal"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label class="check-row"><input type="checkbox" name="restore_previous" checked> Ripristina gli stati Internet salvati all'attivazione</label><label class="field-label">Digita <strong>NORMALE</strong><input class="text-input" name="confirm_action" autocomplete="off" required></label><button class="primary" type="submit">Ripristina modalità normale</button></form>
+    {% else %}
+    <h3>Attiva emergenza</h3><p class="muted">Può modificare temporaneamente l’accesso Internet dei dispositivi secondo le regole di emergenza configurate.</p><form class="control-form" method="post" action="/configuration/emergency"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label class="field-label">Digita <strong>EMERGENZA</strong><input class="text-input" name="confirm_action" autocomplete="off" required></label><button class="danger-button" type="submit">Attiva emergenza</button></form>
+    {% endif %}
+  {% else %}<p class="muted">Stato non verificabile. Nessuna modifica disponibile.</p>{% endif %}
+  </article>
+</section>
+<div class="section-head"><div><p class="eyebrow">NOTIFICHE</p><h3>Canali globali</h3></div></div>
+{% if not notifications_available or not notifications %}<div class="alert alert-warning">Impostazioni notifiche non verificabili. Nessuna modifica disponibile.</div>{% else %}
+<form method="post" action="/configuration/notifications" class="card control-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <section class="grid grid-2 config-channels">
+    {% for key,label in [('telegram','Telegram'),('fcm','Android FCM')] %}{% set c=notifications[key] %}
+    <div class="config-channel"><p class="card-label">{{ label|upper }}</p><h3>{{ label }}</h3>
+      {% for field,flabel in [('enabled','Canale abilitato'),('devices','Dispositivi'),('services','Servizi'),('critical','Critici'),('recovery','Ripristini'),('info','Informativi')] %}
+      <label class="check-row"><input type="checkbox" name="{{ key }}_{{ field }}" {% if c and c[field] %}checked{% endif %}><span>{{ flabel }}</span></label>
+      {% endfor %}
+    </div>{% endfor %}
+  </section>
+  <label class="confirm-row"><input type="checkbox" name="confirm_save" value="yes" required><span>Confermo di voler salvare queste impostazioni globali di notifica.</span></label>
+  <button type="submit" class="primary">Salva impostazioni notifiche</button>
+</form>
+{% endif %}
+{% include '_shell_bottom.html' %}

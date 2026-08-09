@@ -1,0 +1,35 @@
+{% include "_shell_top.html" %}
+<section class="section-head"><div><p class="eyebrow">RETE</p><h2>Rete</h2><p class="muted">Topologia, porte e storico amministrativo.</p></div><span class="count-chip">{{ nodes|length }} nodi · {{ links|length }} link</span></section>
+{% if rollback_message %}<div class="alert {{ 'alert-success' if rollback_ok else 'alert-warning' }}">{{ rollback_message }}</div>{% endif %}
+<div class="grid grid-4">
+  <div class="card metric"><span>Nodi</span><strong>{{ nodes|length }}</strong></div>
+  <div class="card metric"><span>Link</span><strong>{{ links|length }}</strong></div>
+  <div class="card metric"><span>Wi‑Fi</span><strong>{{ wireless_assignments|length }}</strong></div>
+  <div class="card metric"><span>Segmenti passivi</span><strong>{{ passive_assignments|length }}</strong></div>
+</div>
+{% if readiness and readiness.topology %}<div class="card attention-card"><div class="card-row"><div><p class="card-label">STATO TOPOLOGIA</p><h3>{{ 'Topologia completa' if readiness.topology.complete else 'Topologia non completa' }}</h3></div><span class="state state-{{ 'up' if readiness.topology.complete else 'warning' }}">{{ 'Completa' if readiness.topology.complete else 'Da verificare' }}</span></div></div>{% endif %}
+
+{% if topology_available %}
+<section class="section-head"><div><p class="eyebrow">APPARATI</p><h2>Nodi infrastrutturali</h2></div></section>
+<div class="table-card"><div class="table-scroll"><table><thead><tr><th>Nome</th><th>Tipo</th><th>ID</th><th>Device</th><th>Porte</th><th>Monitoring</th></tr></thead><tbody>
+{% for n in nodes %}<tr><td><strong>{{ n.name or n.id }}</strong></td><td>{{ n.type or '—' }}</td><td>{{ n.id or '—' }}</td><td>{{ n.device_id or '—' }}</td><td>{{ n.ports if n.ports is not none else '—' }}</td><td>{{ n.monitoring_mode or '—' }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+
+<section class="section-head"><div><p class="eyebrow">PERCORSI</p><h2>Link</h2></div></section>
+<div class="table-card"><div class="table-scroll"><table><thead><tr><th>ID</th><th>Da</th><th>Porta</th><th>A</th><th>Porta destinazione</th><th>Abilitato</th></tr></thead><tbody>
+{% for l in links %}<tr><td>{{ l.id or '—' }}</td><td><strong>{{ l.from_node or '—' }}</strong></td><td>{{ l.from_port if l.from_port is not none else '—' }}</td><td><strong>{{ l.to_node or '—' }}</strong></td><td>{{ l.to_port if l.to_port is not none else '—' }}</td><td>{{ bool_label(l.enabled if l.enabled is defined else true) }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+
+<section class="section-head"><div><p class="eyebrow">PORTE</p><h2>Assegnazioni</h2></div></section>
+<div class="table-card"><div class="table-scroll"><table><thead><tr><th>Nodo</th><th>Porta</th><th>Etichetta</th><th>Ruolo</th><th>Device</th><th>Downstream</th><th>Upstream</th><th></th></tr></thead><tbody>
+{% for a in port_assignments %}<tr><td>{{ a.node_id or '—' }}</td><td>{{ a.port or '—' }}</td><td>{{ a.label or '—' }}</td><td>{{ a.role or '—' }}</td><td>{{ a.device_id or '—' }}</td><td>{{ a.downstream_node_id or '—' }}</td><td>{{ a.upstream_node_id or '—' }}</td><td><a class="button-link" href="/network/ports/{{ a.node_id }}/{{ a.port }}/configure">Configura</a></td></tr>{% endfor %}
+</tbody></table></div></div>
+{% else %}<div class="alert alert-warning">Topologia non verificabile.</div>{% endif %}
+
+{% if metrics_available and metrics %}<section class="section-head"><div><p class="eyebrow">SNMP / INFLUX</p><h2>Stato porte</h2></div></section><div class="grid grid-4"><div class="card metric"><span>Up</span><strong>{{ metrics.summary.ports_up if metrics.summary else '—' }}</strong></div><div class="card metric"><span>Down</span><strong>{{ metrics.summary.ports_down if metrics.summary else '—' }}</strong></div><div class="card metric"><span>Libere</span><strong>{{ metrics.summary.ports_free if metrics.summary else '—' }}</strong></div><div class="card metric"><span>Alert</span><strong>{{ metrics.summary.ports_alert if metrics.summary else '—' }}</strong></div></div>{% endif %}
+
+<section class="section-head"><div><p class="eyebrow">STORICO</p><h2>Versioni topologia</h2><p class="muted">Versioni precedenti della configurazione di rete.</p></div></section>
+{% if not history_available %}<div class="alert alert-warning">Storico non verificabile.</div>{% elif not history %}<p class="muted">Nessuna versione precedente disponibile.</p>{% else %}
+<div class="event-list">{% for h in history|reverse %}<article class="card"><div class="card-row"><div><p class="card-label">VERSIONE {{ h.version }}</p><h3>{{ format_datetime(h.updated_at, 'Versione topologia') }}</h3><p class="muted">{{ h.nodes|length if h.nodes is sequence else '—' }} nodi · {{ h.links|length if h.links is sequence else '—' }} link</p></div><form class="ack-form" method="post" action="/network/topology/rollback/{{ h.version }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label>Digita <strong>RIPRISTINA {{ h.version }}</strong><input class="text-input" name="confirm_action" autocomplete="off" required></label><button class="danger-button" type="submit">Ripristina</button></form></div></article>{% endfor %}</div>
+{% endif %}
+{% include "_shell_bottom.html" %}

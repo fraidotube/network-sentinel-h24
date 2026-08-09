@@ -1,0 +1,32 @@
+{% include "_shell_top.html" %}
+<section class="section-head"><div><p class="eyebrow">PORTA {{ port_number }}</p><h2>{{ node.name if node else node_id }}</h2><p class="muted">Impostazioni e collegamento della porta.</p></div><a class="button-link" href="/network">← Rete</a></section>
+{% if result_message %}<div class="alert {{ 'alert-success' if result_ok else 'alert-warning' }}">{{ result_message }}</div>{% endif %}
+{% if not topology_available or not node %}<div class="alert alert-warning">Porta non disponibile.</div>{% else %}
+<form method="post" class="control-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<div class="grid grid-2">
+ <div class="card"><p class="card-label">PORTA</p><h3>Configurazione</h3>
+  <label class="field-label">Etichetta<input class="text-input" name="label" value="{{ assignment.label or '' }}" maxlength="120"></label>
+  <label class="field-label">Ruolo<select class="select-input" name="role">{% for r,l in [('access','Accesso'),('uplink','Uplink'),('downlink','Downlink'),('unused','Non usata')] %}<option value="{{r}}" {% if assignment.role==r %}selected{% endif %}>{{l}}</option>{% endfor %}</select></label>
+  <label class="check-row"><input type="checkbox" name="enabled" {% if assignment.enabled is not defined or assignment.enabled %}checked{% endif %}> Porta abilitata</label>
+  <label class="check-row"><input type="checkbox" name="monitor_link" {% if assignment.monitor_link %}checked{% endif %}> Controlla stato link</label>
+  <label class="check-row"><input type="checkbox" name="expected_up" {% if assignment.expected_up %}checked{% endif %}> Link atteso attivo</label>
+ </div>
+ <div class="card"><p class="card-label">COLLEGAMENTO</p><h3>Relazione strutturale</h3>
+  <label class="field-label">Tipo<select class="select-input" name="relation_type" id="relation-type">
+   <option value="preserve" selected>Mantieni collegamento attuale</option><option value="none">Nessun collegamento</option><option value="device">Dispositivo cablato</option><option value="downstream">Apparato a valle</option><option value="upstream">Host Sentinel a monte</option>
+  </select></label>
+  <label class="field-label">Destinazione<select class="select-input" name="relation_value" id="relation-value"><option value="">—</option>
+   <optgroup label="Dispositivi">{% for d in devices %}{% if d.registered and not d.is_sentinel_host %}<option data-kind="device" value="{{ d.mac }}">{{ d.nickname or d.name or d.mac }} · {{ d.mac }}</option>{% endif %}{% endfor %}</optgroup>
+   <optgroup label="Apparati">{% for n in nodes %}<option data-kind="node" data-node-type="{{ n.type }}" value="{{ n.id }}">{{ n.name or n.id }} · {{ n.type }}</option>{% endfor %}</optgroup>
+  </select></label>
+  <div class="current-relation"><small>Attuale:</small> <strong>{{ assignment.device_id or assignment.downstream_node_id or assignment.upstream_node_id or 'nessuno' }}</strong></div>
+  <div id="passive-members"><p class="card-label">DISPOSITIVI SULLO SWITCH PASSIVO</p>{% for d in devices %}{% if d.registered and not d.is_sentinel_host %}<label class="check-row"><input type="checkbox" name="passive_device_ids" value="{{ d.mac }}"> {{ d.nickname or d.name or d.mac }}</label>{% endif %}{% endfor %}</div>
+ </div>
+</div>
+<div class="grid grid-2"><div class="card"><p class="card-label">SOGLIE</p><h3>Errori e discard</h3>
+<label class="check-row"><input type="checkbox" name="alert_errors" {% if assignment.alert_errors %}checked{% endif %}> Alert errori</label><label class="field-label">Soglia errori<input class="text-input" type="number" min="1" max="1000000" name="error_threshold" value="{{ assignment.error_threshold or 1 }}"></label>
+<label class="check-row"><input type="checkbox" name="alert_discards" {% if assignment.alert_discards %}checked{% endif %}> Alert discard</label><label class="field-label">Soglia discard<input class="text-input" type="number" min="1" max="1000000" name="discard_threshold" value="{{ assignment.discard_threshold or 1 }}"></label>
+</div><div class="card"><p class="card-label">SALVATAGGIO</p><h3>Conferma modifica</h3><p class="muted">La modifica aggiorna il collegamento della porta nella topologia di rete.</p><label class="confirm-row"><input type="checkbox" name="confirm_change" required> Confermo la modifica della porta.</label><button class="primary" type="submit">Salva porta</button></div></div>
+</form>
+<script>document.addEventListener('DOMContentLoaded',()=>{const t=document.getElementById('relation-type'),v=document.getElementById('relation-value'),p=document.getElementById('passive-members');function f(){const k=t.value;[...v.options].forEach(o=>{if(!o.dataset.kind)return;o.hidden=(k==='device'&&o.dataset.kind!=='device')||(k==='downstream'&&o.dataset.kind!=='node')||(k==='upstream'&&!(o.dataset.kind==='node'&&o.dataset.nodeType==='sentinel_host'));});v.disabled=['preserve','none'].includes(k);p.style.display=k==='downstream'?'block':'none';}t.addEventListener('change',()=>{v.value='';f()});f();});</script>
+{% endif %}{% include "_shell_bottom.html" %}

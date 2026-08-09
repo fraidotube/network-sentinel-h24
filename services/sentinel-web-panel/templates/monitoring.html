@@ -1,0 +1,34 @@
+{% include "_shell_top.html" %}
+<section class="section-head"><div><p class="eyebrow">MONITORAGGIO</p><h2>Monitoraggio</h2><p class="muted">Stato delle porte e dei controlli servizio.</p></div></section>
+
+{% if network_available and network %}
+<div class="grid grid-4">
+  <div class="card metric"><span>Porte operative</span><strong>{{ network.summary.ports_up if network.summary else '—' }}</strong></div>
+  <div class="card metric"><span>Porte down</span><strong>{{ network.summary.ports_down if network.summary else '—' }}</strong></div>
+  <div class="card metric"><span>Porte libere</span><strong>{{ network.summary.ports_free if network.summary else '—' }}</strong></div>
+  <div class="card metric"><span>Porte in alert</span><strong>{{ network.summary.ports_alert if network.summary else '—' }}</strong></div>
+</div>
+<div class="table-card"><div class="table-scroll"><table>
+<thead><tr><th>Porta</th><th>Stato</th><th>Ruolo</th><th>Assegnazione</th><th>Velocità</th><th>Errori</th><th>Discard</th></tr></thead>
+<tbody>{% for p in network.ports or [] %}<tr>
+<td><strong><a class="row-link" href="/network/ports/{{ p.node_id }}/{{ p.port_number }}">{{ p.name or ('Porta ' ~ p.port_number) }}</a></strong><small>{{ p.node_id }} / {{ p.port_number }}</small></td>
+<td><span class="state compact state-{{ display_state(p.health).css }}">{{ display_state(p.health).label }}</span></td>
+<td>{{ p.role or '—' }}</td><td>{{ p.device_id or p.downstream_node_id or '—' }}</td>
+<td>{% if p.speed_bps is not none %}{{ p.speed_bps }} bit/s{% else %}Non verificabile{% endif %}</td>
+<td>{{ p.errors if p.errors is not none else 'Non verificabile' }}</td><td>{{ p.discards if p.discards is not none else 'Non verificabile' }}</td>
+</tr>{% endfor %}</tbody></table></div></div>
+{% else %}<div class="alert alert-warning">Metriche rete non verificabili.</div>{% endif %}
+
+<section class="section-head"><div><p class="eyebrow">CONTROLLI SERVIZIO</p><h2>Uptime Kuma</h2><p class="muted">Controlli applicativi e servizi integrati.</p></div></section>
+<div class="grid grid-2">
+  <div class="card"><p class="card-label">Servizi associati ai dispositivi</p>
+  {% if kuma_devices_available and kuma_devices %}<div class="kv"><div><dt>Disponibile</dt><dd>{{ bool_label(kuma_devices.available) }}</dd></div><div><dt>Monitor applicativi</dt><dd>{{ (kuma_devices.monitors or [])|length }}</dd></div><div><dt>Up</dt><dd>{{ kuma_devices.summary.up if kuma_devices.summary else '—' }}</dd></div><div><dt>Down</dt><dd>{{ kuma_devices.summary.down if kuma_devices.summary else '—' }}</dd></div></div>{% else %}<p class="muted">Non verificabile</p>{% endif %}</div>
+  <div class="card"><p class="card-label">Servizi generali</p>
+  {% if kuma_general_available and kuma_general %}<div class="kv"><div><dt>Disponibile</dt><dd>{{ bool_label(kuma_general.available) }}</dd></div><div><dt>Totale attivi</dt><dd>{{ kuma_general.summary.total if kuma_general.summary else '—' }}</dd></div><div><dt>Up</dt><dd>{{ kuma_general.summary.up if kuma_general.summary else '—' }}</dd></div><div><dt>Down</dt><dd>{{ kuma_general.summary.down if kuma_general.summary else '—' }}</dd></div></div>{% else %}<p class="muted">Non verificabile</p>{% endif %}</div>
+</div>
+
+{% if kuma_general_available and kuma_general and kuma_general.services %}
+<div class="table-card"><div class="table-scroll"><table><thead><tr><th>Servizio</th><th>Tipo</th><th>Target</th><th>Stato</th><th>Alert</th></tr></thead><tbody>
+{% for s in kuma_general.services %}<tr><td><strong>{{ s.name or ('Monitor ' ~ s.id) }}</strong></td><td>{{ s.type or '—' }}</td><td>{{ s.target or '—' }}</td><td><span class="state compact state-{{ display_state(s.status).css }}">{{ display_state(s.status).label }}</span></td><td>{{ bool_label(s.alerts_enabled) }}</td></tr>{% endfor %}
+</tbody></table></div></div>{% endif %}
+{% include "_shell_bottom.html" %}

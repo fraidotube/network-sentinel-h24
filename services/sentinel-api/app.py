@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from threading import Lock
 from time import monotonic
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
 from fritzconnection import FritzConnection
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -36,6 +36,7 @@ MAINTENANCE_URL = os.getenv(
     "MAINTENANCE_URL", "http://sentinel-maintenance:8092"
 ).rstrip("/")
 MAINTENANCE_API_KEY = os.getenv("SENTINEL_MAINTENANCE_API_KEY", "").strip()
+ADMIN_API_KEY = os.getenv("SENTINEL_ADMIN_API_KEY", "").strip()
 HEALTHCHECKS_API_KEY = os.getenv("HEALTHCHECKS_API_KEY", "").strip()
 HEALTHCHECKS_CHECK_UUID = os.getenv("HEALTHCHECKS_CHECK_UUID", "").strip()
 HEALTHCHECKS_API_BASE = "https://healthchecks.io/api/v3"
@@ -70,7 +71,7 @@ FILES = {
 
 app = FastAPI(
     title="Network Sentinel API",
-    version="6.26-alpha1",
+    version="6.27-alpha1",
     description="API locale Network Sentinel H24 con monitoraggio e gestione dispositivi",
 )
 
@@ -88,6 +89,13 @@ def require_api_key(x_api_key: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=503, detail="SENTINEL_API_KEY non configurata")
     if x_api_key != API_KEY:
         raise HTTPException(status_code=401, detail="API key non valida")
+
+
+def require_admin_key(x_admin_key: str | None = Header(default=None)) -> None:
+    if not ADMIN_API_KEY:
+        raise HTTPException(status_code=503, detail="SENTINEL_ADMIN_API_KEY non configurata")
+    if x_admin_key != ADMIN_API_KEY:
+        raise HTTPException(status_code=401, detail="Chiave amministrativa non valida")
 
 
 
@@ -2015,7 +2023,7 @@ def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "sentinel-api",
-        "version": "6.26-alpha1",
+        "version": "6.27-alpha1",
         "mode": "controlled-write",
     }
 
@@ -2135,7 +2143,7 @@ def core_readiness() -> dict[str, Any]:
         "freeze_candidate": freeze_candidate,
         "operational_state": operational_state,
         "versions": {
-            "api": "6.26-alpha1",
+            "api": "6.27-alpha1",
             "event_monitor": event_monitor_version,
             "collector": collector_version,
             "collector_note": None if collector_version else "version_not_exposed_by_authoritative_source",
@@ -4628,3 +4636,36 @@ def maintenance_create_backup() -> Any:
 def maintenance_backup_detail(backup_id: str) -> Any:
     safe_id = urllib.parse.quote(backup_id, safe="")
     return maintenance_request(f"/api/v1/backups/{safe_id}")
+
+# --- V1 administrative security extension (no monitoring semantics) ---
+@app.get(
+    "/api/v1/admin/credentials",
+    dependencies=[Depends(require_api_key), Depends(require_admin_key)],
+)
+def admin_credentials() -> Any:
+    return maintenance_request("/api/v1/credentials")
+
+
+@app.post(
+    "/api/v1/admin/credentials/{credential_key}/reveal",
+    dependencies=[Depends(require_api_key), Depends(require_admin_key)],
+)
+def admin_reveal_credential(credential_key: str) -> Any:
+    safe_key = urllib.parse.quote(credential_key, safe="")
+    return maintenance_request(f"/api/v1/credentials/{safe_key}/reveal", method="POST")
+
+
+@app.put(
+    "/api/v1/admin/credentials/{credential_key}",
+    dependencies=[Depends(require_api_key), Depends(require_admin_key)],
+)
+def admin_update_credential(
+    credential_key: str,
+    payload: dict[str, Any] = Body(...),
+) -> Any:
+    safe_key = urllib.parse.quote(credential_key, safe="")
+    return maintenance_request(
+        f"/api/v1/credentials/{safe_key}",
+        method="PUT",
+        body=payload,
+    )

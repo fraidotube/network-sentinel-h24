@@ -1,0 +1,19 @@
+{% include '_shell_top.html' %}
+<section class="hero"><div><p class="eyebrow">BACKUP</p><h2>{{ backup_id }}</h2></div><a class="button-link" href="/maintenance">← Backup</a></section>
+{% if not backup_available %}
+<div class="alert alert-warning">Backup non verificabile.</div>
+{% elif backup is mapping %}
+<div class="grid grid-2">
+<article class="card"><h3>Dettagli</h3><div class="kv">
+<div><dt>Creato</dt><dd>{{ format_datetime(backup.created_at) }}</dd></div>
+<div><dt>Dimensione</dt><dd>{{ format_bytes(backup.size_bytes) }}</dd></div>
+<div><dt>File checksum</dt><dd>{{ 'Presente' if backup.checksum_file_present else 'Assente' }}</dd></div>
+<div><dt>Integrità</dt><dd>{% if backup.checksum_valid is sameas true %}Verificata{% elif backup.checksum_valid is sameas false %}NON valida{% else %}Non verificata{% endif %}</dd></div>
+</div></article>
+<article class="card"><h3>Archivio</h3><div class="kv">
+<div><dt>Nome file</dt><dd>{{ backup.filename or '—' }}</dd></div>
+<div><dt>SHA-256</dt><dd class="mono break-all">{{ backup.sha256 or '—' }}</dd></div>
+</div></article>
+</div>
+{% endif %}
+{% include '_shell_bottom.html' %}

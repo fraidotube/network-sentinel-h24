@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="it" data-mode="{{ visual_mode|default('normal') }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><p class="eyebrow">Network Sentinel H24</p><h1>Network Sentinel</h1></div>
+  <div class="top-actions"><span class="mode-chip">{{ visual_mode|upper }}</span><span class="user-chip">{{ username }}</span><form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary" type="submit">Esci</button></form></div>
+</header>
+<div class="layout">
+<aside class="sidebar"><nav>
+  <a class="{{ 'active' if active == 'admin' else '' }}" href="/">Sistema</a>
+  <a class="{{ 'active' if active == 'overview' else '' }}" href="/overview">Panoramica</a>
+  <a class="{{ 'active' if active == 'devices' else '' }}" href="/devices">Dispositivi</a>
+  <a class="{{ 'active' if active == 'monitoring' else '' }}" href="/monitoring">Monitoraggio</a>
+  <a class="{{ 'active' if active == 'network' else '' }}" href="/network">Rete</a>
+  <a class="nav-events {{ 'active' if active == 'events' else '' }}" href="/events"><span>Eventi</span><span id="nav-unread-badge" class="nav-badge"{% if unread_count is none or unread_count <= 0 %} hidden{% endif %}>{{ unread_count if unread_count is not none and unread_count <= 99 else ('99+' if unread_count is not none else '0') }}</span></a>
+  <a class="{{ 'active' if active == 'host' else '' }}" href="/host">Host Sentinel</a>
+  <a class="{{ 'active' if active == 'fritz' else '' }}" href="/fritz">FRITZ / WAN</a>
+  <a class="{{ 'active' if active == 'diagnostics' else '' }}" href="/diagnostics">Diagnostica</a>
+  <a class="{{ 'active' if active == 'kuma_admin' else '' }}" href="/kuma-admin">Controlli servizio</a>
+  <a class="{{ 'active' if active == 'maintenance' else '' }}" href="/maintenance">Backup</a>
+  <a class="{{ 'active' if active == 'configuration' else '' }}" href="/configuration">Configurazione</a>
+  <a class="{{ 'active' if active == 'credentials' else '' }}" href="/credentials">Credenziali</a>
+</nav><div class="sidebar-foot">Web Panel {{ panel_version }}</div></aside>
+<main class="content">

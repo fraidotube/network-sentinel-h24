@@ -1,0 +1,16 @@
+{% include "_shell_top.html" %}
+<section class="hero"><div><p class="eyebrow">BACKUP</p><h2>Protezione configurazione</h2><p class="muted">Crea e consulta i backup di Network Sentinel.</p></div></section>
+{% if result_message %}<div class="alert {{ 'alert-success' if result_ok else 'alert-warning' }}">{{ result_message }}</div>{% endif %}
+<div class="grid grid-2">
+<article class="card"><p class="card-label">STATO</p><h3>Ultima operazione</h3>{% if backup_status_available and backup_status %}<div class="kv">
+<div><dt>Stato</dt><dd>{{ backup_status.status or backup_status.state or 'Non verificabile' }}</dd></div>
+{% if backup_status.started_at %}<div><dt>Avviato</dt><dd>{{ format_datetime(backup_status.started_at) }}</dd></div>{% endif %}
+{% if backup_status.finished_at %}<div><dt>Completato</dt><dd>{{ format_datetime(backup_status.finished_at) }}</dd></div>{% endif %}
+{% if backup_status.latest_backup %}<div><dt>Ultimo backup</dt><dd>{{ backup_status.latest_backup.id or backup_status.latest_backup.filename or 'Disponibile' }}</dd></div>{% endif %}
+{% if backup_status.last_error %}<div><dt>Errore</dt><dd>{{ backup_status.last_error }}</dd></div>{% endif %}
+</div>{% else %}<p class="muted">Stato non verificabile.</p>{% endif %}</article>
+<article class="card"><p class="card-label">NUOVO BACKUP</p><h3>Crea backup</h3><p class="muted">Durante il backup alcuni servizi possono essere riavviati temporaneamente per garantire la coerenza dei dati.</p><form class="control-form" method="post" action="/maintenance/backups"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label class="field-label">Digita <strong>BACKUP</strong><input class="text-input" name="confirm_action" autocomplete="off" required></label><button class="primary" type="submit">Crea backup</button></form></article>
+</div>
+<section class="section-head"><div><p class="eyebrow">ARCHIVIO</p><h2>Backup disponibili</h2></div></section>
+{% if not backups_available %}<div class="alert alert-warning">Elenco backup non disponibile.</div>{% elif not backups %}<p class="muted">Nessun backup disponibile.</p>{% else %}<div class="table-card"><div class="table-scroll"><table><thead><tr><th>Backup</th><th>Creato</th><th>Dimensione</th><th>Checksum</th><th></th></tr></thead><tbody>{% for b in backups %}<tr><td><strong>{{ b.id or b.backup_id or b.name or '—' }}</strong></td><td>{{ format_datetime(b.created_at or b.timestamp or b.time) }}</td><td>{{ format_bytes(b.size_bytes or b.size) }}</td><td>{{ 'Presente' if b.checksum_file_present else '—' }}</td><td>{% set bid=b.id or b.backup_id or b.name %}{% if bid %}<a class="button-link" href="/maintenance/backups/{{ bid }}">Dettaglio</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+{% include "_shell_bottom.html" %}
