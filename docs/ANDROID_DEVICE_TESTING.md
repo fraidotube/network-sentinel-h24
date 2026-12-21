@@ -1,5 +1,11 @@
 # Diagnostica Android tramite USB
 
+## Validazione 2.0.0+94 (21 dicembre 2026)
+
+- **Evidenza automatizzata:** build debug verificata e installata sul package previsto preservando i dati; avvio, comunicazione con Sentinel API 7.1-alpha2 e controlli ADB/UI delle schermate funzionali completati. Nessuna regressione bloccante osservata nei log/app durante la sessione.
+- **Evidenza manuale:** l'utente ha confermato 10/10 prove manuali superate. Il conteggio e' una conferma dell'utente, non una ripetizione o certificazione indipendente; non sono disponibili esiti distinti per ciascun caso.
+- Le due evidenze sono registrate separatamente in [TEST_MATRIX](TEST_MATRIX.md). Non estendere il risultato manuale a scenari non descritti singolarmente.
+
 Rilevazione: 20 dicembre 2026. Nessuna installazione, disinstallazione, apertura forzata, arresto o cancellazione dei dati dell'app e' stata eseguita. Il seriale USB e i percorsi interni del telefono non sono registrati nel repository.
 
 ## Stato verificato
@@ -44,4 +50,4 @@ Questi controlli richiedono una sessione successiva con installazione debug appr
 | WireGuard | Stato del tunnel visualizzato | Importazione profilo, connessione e disconnessione richiedono intervento dell'utente |
 | Backend V2 | Compatibilita' delle schermate di sola lettura con API V2 in produzione | Test di scrittura o effetti su Web Panel/Telegram solo in una fase separata |
 
-In questa fase e' stato rilevato soltanto che il package e' installato, dichiara `2.0.0+94`, ha un processo attivo e consente il filtro `adb logcat --pid`. Non e' stata dimostrata la correttezza funzionale delle schermate o della connessione API.
+La validazione successiva del 21 dicembre ha coperto build/installazione debug, avvio, API e schermate Android; vedere il riepilogo sopra. La conferma 10/10 manuale resta attribuita all'utente e non sostituisce evidenze per singolo scenario. WireGuard e altre azioni con effetti sono state trattate separatamente secondo la matrice.

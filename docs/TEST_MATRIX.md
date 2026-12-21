@@ -23,10 +23,10 @@
 | M01 | Backup e preflight, checksum reale; restore solo in ambiente isolato | Gate backup PASS V1 finale; nessun restore totale V1 | Backup V2 e restore da verificare separatamente |
 | W01 | Web HTTPS, login/TOTP, sessione/CSRF, step-up e permessi | Gate reali V1 finale; Web V2 recuperato | Regressione sicurezza V2 aperta |
 | A01 | Flutter pub get, analyze, test e APK debug; package/versione/firma | `pub get` e un test PASS; analyze 31 avvisi senza errori ma exit 1; build debug PASS, firma compatibile | PASS tecnico; warning aperti |
-| A02 | Avvio su telefono e connessione API V2 | Package installato +94 e processo attivo rilevati; APK locale non installato | UI/API non testate |
-| A03 | Dashboard, dispositivi, eventi, topologia, servizi, sicurezza, impostazioni | Sorgenti e piano in [ANDROID_DEVICE_TESTING](ANDROID_DEVICE_TESTING.md) | Test dispositivo aperti |
-| A04 | WireGuard manuale, auto fuori LAN, background/resume, uscita e riapertura | PASS storico V1 nel manifest app freeze | Regressione V2 aperta |
-| A05 | Aggiornamento senza perdita dati | Certificato debug locale uguale all'installato; versione `2.0.0+94` | Nessuna installazione autorizzata/eseguita |
+| A02 | Avvio su telefono e connessione API V2 | Verifica automatizzata ADB/API: build debug +94 installata preservando i dati, avvio e comunicazione con API 7.1-alpha2 | PASS automatizzato nella sessione Android; 10/10 prove manuali confermate dall'utente, aggregate |
+| A03 | Dashboard, dispositivi, eventi, topologia, servizi, sicurezza, impostazioni | Navigazione e rendering verificati tramite ADB/UI e coerenza dati API | PASS automatizzato; 10/10 prove manuali confermate dall'utente, senza dettaglio per singolo caso |
+| A04 | WireGuard manuale, auto fuori LAN, background/resume, uscita e riapertura | Implementazione presente; stato tunnel letto; il dettaglio per scenario delle 10 prove manuali non e' disponibile | Conferma utente 10/10 complessiva; copertura specifica non attribuibile |
+| A05 | Aggiornamento senza perdita dati | Firma debug compatibile; installazione +94 preservando dati e configurazioni | PASS automatizzato; 10/10 prove manuali confermate dall'utente |
 | G01 | Pubblicazione: diff, secret scan, riferimenti, commit/push | Controlli locali parziali documentati; repository segnalato pubblico | Review finale e autorizzazione aperte |
 
 I casi con effetti reali vanno eseguiti solo su fixture/staging o con autorizzazione specifica e rollback. Un test di porta, VPN, notifica o restore puo' alterare il servizio; non usarlo come semplice controllo di lettura. Il difetto di lifecycle riportato nell'handoff richiede prima una fixture riproducibile, non una modifica diretta del database.
