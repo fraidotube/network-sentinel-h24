@@ -4,7 +4,7 @@ Queste osservazioni descrivono il codice di produzione recuperato. In questa fas
 
 ## Versione Sentinel API
 
-L'immagine attiva e' `network-sentinel-api:v7.1-alpha1` e `services/sentinel-api/app.py` dichiara `7.1-alpha1` nell'istanza FastAPI (riga 76). Lo stesso file restituisce ancora `7.0-alpha3` in due payload di stato (righe 2089 e 2209). Il file sorgente `services/sentinel-api/VERSION` contiene `7.0-alpha2` e non viene copiato nell'immagine. La versione osservata dipende quindi dall'endpoint interrogato. La discrepanza resta intenzionalmente invariata nel consolidamento.
+La baseline pubblicata aveva tag/runtime `7.1-alpha1`, payload `/health` e `core-readiness` a `7.0-alpha3`, e `VERSION` a `7.0-alpha2`. Risolto: `services/sentinel-api/VERSION` e' la fonte unica e `7.1-alpha2` e' stata distribuita. OpenAPI, `/health` e `core-readiness` concordano; verifica e dettagli in [PRODUCTION_BASELINE.md](PRODUCTION_BASELINE.md). Nessuna regressione runtime osservata.
 
 ## Event Monitor: differenza rispetto a pre-orphan-fix del 7 novembre 2026
 

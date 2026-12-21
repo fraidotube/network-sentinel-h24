@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from event_store import EventStore
 
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
+API_VERSION = Path(__file__).with_name("VERSION").read_text(encoding="utf-8").strip()
 API_KEY = os.getenv("SENTINEL_API_KEY", "").strip()
 GRAFANA_URL = os.getenv("GRAFANA_URL", "http://192.168.10.150:3002").strip()
 KUMA_URL = os.getenv("KUMA_URL", "http://192.168.10.150:3001").strip()
@@ -73,7 +74,7 @@ FILES = {
 
 app = FastAPI(
     title="Network Sentinel API",
-    version="7.1-alpha1",
+    version=API_VERSION,
     description="API locale Network Sentinel H24 con monitoraggio e gestione dispositivi",
 )
 
@@ -1982,7 +1983,7 @@ def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "sentinel-api",
-        "version": "7.0-alpha3",
+        "version": API_VERSION,
         "mode": "controlled-write",
     }
 
@@ -2101,7 +2102,7 @@ def core_readiness() -> dict[str, Any]:
         "freeze_candidate": freeze_candidate,
         "operational_state": operational_state,
         "versions": {
-            "api": "7.0-alpha3",
+            "api": API_VERSION,
             "event_monitor": event_monitor_version,
             "collector": collector_version,
             "collector_note": None if collector_version else "version_not_exposed_by_authoritative_source",

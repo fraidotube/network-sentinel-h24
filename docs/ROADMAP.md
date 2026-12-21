@@ -11,7 +11,7 @@ Ordine di lavoro proposto sulla base delle [fonti](PROJECT_CONTEXT.md#fonti-cons
 ## P1 — Diagnosi dei difetti riportati
 
 1. Riprodurre in fixture il caso di incidente Kuma rimasto aperto riportato dall'handoff; tracciare Event Store, Event Monitor e recovery senza attribuire una causa presunta. Correggere il codice solo dopo test di regressione. Una eventuale riconciliazione DB di produzione e' intervento distinto e autorizzato.
-2. Risolvere separatamente le tre versioni discordanti di Sentinel API, dopo inventario dei consumer e test degli endpoint; non cambiare versioni per far apparire coerente una baseline.
+2. Sentinel API `7.1-alpha2` allineata e distribuita; versione unica in `services/sentinel-api/VERSION`, payload verificati in runtime.
 3. Verificare con evidenza reale la copertura topologica e i gate readiness; non aggiungere attachment fittizi o forzare lo stato verde. Verificare mapping della porta sensore passiva.
 
 ## P2 — Riproducibilita' e regressioni

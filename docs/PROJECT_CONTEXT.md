@@ -15,7 +15,7 @@ La documentazione freeze registra **test storici V1**: per esempio porta a monte
 
 ## Stato V2 e limiti della prova
 
-La rilevazione di produzione e gli ID immagine sono in [PRODUCTION_BASELINE](PRODUCTION_BASELINE.md). Sono stati osservati API, Event Monitor, Web Panel, Security Collector/Sensor, Telegram, FRITZ, Reachability, Kuma Bridge, Maintenance e componenti metriche. I tre valori di versione API sono discordanti; vedere [KNOWN_ISSUES](KNOWN_ISSUES.md). I file Compose/Telegraf/Suricata operativi non sono completamente riproducibili dal repository; vedere [BASELINE_GAPS](BASELINE_GAPS.md).
+La rilevazione di produzione e gli ID immagine sono in [PRODUCTION_BASELINE](PRODUCTION_BASELINE.md). Sono stati osservati API, Event Monitor, Web Panel, Security Collector/Sensor, Telegram, FRITZ, Reachability, Kuma Bridge, Maintenance e componenti metriche. La discrepanza storica delle versioni API e' stata allineata e distribuita come `7.1-alpha2`; vedere [KNOWN_ISSUES](KNOWN_ISSUES.md). I file Compose/Telegraf/Suricata operativi non sono completamente riproducibili dal repository; vedere [BASELINE_GAPS](BASELINE_GAPS.md).
 
 Nel codice corrente si trovano endpoint `core-readiness`, `incident-context` e `security/summary`, stati onboarding, nodi topologici `sentinel_host`/`unmanaged_switch`, `parent_event_id`/`correlated_child`, pagina Sicurezza e WireGuard Android. La presenza dei percorsi nel codice non dimostra i risultati dei flussi end-to-end V2. Per Maintenance il codice locale espone backup e gestione controllata delle credenziali, mentre un restore completo non risulta fra le route ispezionate; non e' stato eseguito alcun test di restore.
 

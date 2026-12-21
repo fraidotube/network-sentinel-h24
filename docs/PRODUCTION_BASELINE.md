@@ -39,6 +39,12 @@ Il backup SQLite pre-deploy, creato tramite online backup, ha superato `integrit
 
 Gli hash dei tre file Alpha3 del servizio nel manifest corrispondono ai file verificati nel build context e nell'immagine distribuita.
 
+## Deploy Sentinel API 7.1-alpha2 (21/12/2026)
+
+Eseguito rebuild e recreate del solo `sentinel-api` usando il project name Compose effettivo `sentinel-metrics`. L'immagine runtime e' `network-sentinel-api:v7.1-alpha2`, ID `sha256:acf408ed084a665e7ed0cd26599d071857ca70dbd954a4344ea161463a638c3e`. OpenAPI, `/health` e `core-readiness.versions.api` restituiscono tutti `7.1-alpha2`; le forme dei payload di `system-status`, `attention-summary` e `network-topology` sono rimaste compatibili con le risposte pre-deploy.
+
+Verificati servizi tutti `up`, attention-summary senza attenzione attiva, topologia con 4 nodi, 3 collegamenti, 12 assegnazioni di porta e 7 Wi-Fi. Readiness e' `up`; restano 8 dispositivi non assegnati, incompletezza configurativa gia' presente prima del deploy. Dopo circa un minuto il container era `running`, `restart=0`, senza errori recenti. Gli ID di tutti gli altri container sono invariati. Backup di sorgenti, Compose e immagine Alpha1 conservato localmente sul NAS per rollback.
+
 ## Differenze rispetto alla V1
 
 La V1 locale e' la base del branch, non una rappresentazione dell'attuale runtime. Fra i 62 file del manifest, confrontati come oggetti Git con `f702b73`, 43 sono identici, 12 sono cambiati e sette non esistevano. API, Web Panel, Event Monitor, Telegram Bot e Android hanno sorgenti cambiati. Il Security Collector e il template Web `security.html` mancavano. FRITZ Collector, Maintenance, Reachability e Kuma Bridge conservano file gia' identici alla produzione. Dei 34 file applicativi confrontabili nel backup locale V2 alpha3, 28 sono identici e sei differiscono: API `app.py`, Event Monitor `event_monitor.py`, Web Panel `app.py`, `VERSION`, `device_detail.html` e `_shell_top.html`.

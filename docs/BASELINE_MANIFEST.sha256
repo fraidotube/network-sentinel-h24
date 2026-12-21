@@ -2,11 +2,12 @@
 # services/*: /share/Container/<relative service path> on the production NAS; hashes matched before/after transfer.
 # app/*: original local Flutter project version 2.0.0+94; hashes verified before and after import. Installed phone reports versionCode 94; APK byte identity unverified.
 # Event Monitor Alpha3 correction hashes verified in the NAS build context and deployed image on 2026-12-21.
-bb386c2f355520e4ac27e6d3de0a8d7bc59042153795a2e06299667e5a4735be  services/sentinel-api/app.py
+# Sentinel API 7.1-alpha2 deployed 2026-12-21; source and runtime version verified.
+9590e0d616a30fc29437c8e613a7a2a88ed8ef45ccd36b846937711142309fc9  services/sentinel-api/app.py
 c24e2585ee389b8629e02b383d1e4379d1c829588ba5fc1abbd0ea6597ad09ef  services/sentinel-api/event_store.py
-0f2717f9100f4156d171d0b6e2da92abe5cd5ea334e45ca2cf30da5b34cc2f03  services/sentinel-api/Dockerfile
+25963bab9074536c1b93cb990a77090c5493ba1978c87b23b8ac2912f7f92929  services/sentinel-api/Dockerfile
 22efbb8f88e3aa61a60f748e43f5e21520edb49a40a013804e494fa577a384bb  services/sentinel-api/requirements.txt
-b2ec5fde14ed107dcbb6a511cfe88788eebf55be8e52218e51624cddc855a734  services/sentinel-api/VERSION
+eaec3a8448c8cbc9cc32ecfdf0e78e9e6bd3d311ad24bdd40c49d907a672fbf2  services/sentinel-api/VERSION
 567eb1fcb944afd05ac8bfcc0cd3ff1192e69bb4cc0f604b4ec600f79fd8f09a  services/sentinel-web-panel/app.py
 9ec90f784efd8e9e332fe8830ea762c9e60436989ea6085b1c20f964fd516c52  services/sentinel-web-panel/tls_bootstrap.py
 5d09a639e63178da4c23bc5a610a6f00f4b68ce191f0b66733cf9915f37c46b6  services/sentinel-web-panel/start.sh

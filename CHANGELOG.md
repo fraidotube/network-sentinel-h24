@@ -2,6 +2,11 @@
 
 ## V2 - 21/12/2026
 
+### Sentinel API 7.1-alpha2
+- Centralizzata la versione applicativa in `services/sentinel-api/VERSION` e distribuita ricreando solo `sentinel-api`.
+- OpenAPI, `/health` e `core-readiness` espongono `7.1-alpha2`; payload consumati da Android e Web Panel verificati compatibili.
+- Container stabile (`restart=0`), tutti i servizi essenziali `up`, attenzione attiva assente; altri container invariati.
+
 ### Event Monitor 2.0.0-alpha3
 - Deploy del solo Event Monitor completato e validato per quattro cicli consecutivi; API operativa, kuma:8 UP e nessun nuovo incidente di servizio o evento RESTORED attribuibile al monitor.
 - Backup SQLite online verificato integro prima del deploy. #3085 e #3126 sono rimasti invariati.

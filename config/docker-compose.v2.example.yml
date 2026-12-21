@@ -147,7 +147,7 @@ services:
   sentinel-api:
     build:
       context: ../services/sentinel-api
-    image: network-sentinel-api:v7.1-alpha1
+    image: network-sentinel-api:v7.1-alpha2
     container_name: sentinel-api
     restart: unless-stopped
     depends_on:

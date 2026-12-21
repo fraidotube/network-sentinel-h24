@@ -10,6 +10,6 @@ RUN apt-get update \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py event_store.py ./
+COPY app.py event_store.py VERSION ./
 
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8088"]
