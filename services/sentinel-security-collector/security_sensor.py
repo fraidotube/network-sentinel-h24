@@ -19,17 +19,23 @@ WINDOW_HOURS = max(1, int(os.getenv("SECURITY_WINDOW_HOURS", "24")))
 SNAPSHOT_INTERVAL = max(2, int(os.getenv("SECURITY_SNAPSHOT_INTERVAL", "5")))
 INITIAL_SCAN_BYTES = max(1_048_576, int(os.getenv("SECURITY_INITIAL_SCAN_BYTES", str(64 * 1024 * 1024))))
 MAX_RECORDS = max(1000, int(os.getenv("SECURITY_MAX_RECORDS", "50000")))
-VERSION = "1.1.0-alpha1"
+VERSION = "1.1.0-alpha2"
 URLHAUS_ENABLED = os.getenv("SECURITY_URLHAUS_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"}
-URLHAUS_URL = os.getenv("SECURITY_URLHAUS_URL", "https://urlhaus.abuse.ch/downloads/hostfile.txt")
+URLHAUS_URL_TEMPLATE = os.getenv(
+    "SECURITY_URLHAUS_URL",
+    "https://urlhaus-api.abuse.ch/v2/files/exports/{auth_key}/hostfile.txt",
+).strip()
+URLHAUS_AUTH_KEY = os.getenv("SECURITY_URLHAUS_AUTH_KEY", "").strip()
 URLHAUS_REFRESH_SECONDS = max(3600, int(os.getenv("SECURITY_URLHAUS_REFRESH_SECONDS", "21600")))
 URLHAUS_TIMEOUT_SECONDS = max(5, int(os.getenv("SECURITY_URLHAUS_TIMEOUT_SECONDS", "20")))
+URLHAUS_STALE_SECONDS = max(3600, int(os.getenv("SECURITY_URLHAUS_STALE_SECONDS", "86400")))
 URLHAUS_CACHE = DATA_DIR / "security_urlhaus_hostfile.txt"
 
 urlhaus_domains: set[str] = set()
 urlhaus_ips: set[str] = set()
 urlhaus_last_update: str | None = None
 urlhaus_last_error: str | None = None
+urlhaus_status = "not_checked"
 urlhaus_last_refresh_monotonic = 0.0
 
 records: deque[dict[str, Any]] = deque(maxlen=MAX_RECORDS)
@@ -87,40 +93,87 @@ def load_urlhaus_cache() -> bool:
             return False
         urlhaus_domains, urlhaus_ips = domains, ips
         urlhaus_last_update = datetime.fromtimestamp(URLHAUS_CACHE.stat().st_mtime, timezone.utc).astimezone().isoformat(timespec="seconds")
-        urlhaus_last_error = None
         return True
     except Exception as exc:
-        urlhaus_last_error = f"cache: {exc}"
+        urlhaus_last_error = f"cache_error:{type(exc).__name__}"
         return False
 
 
+def urlhaus_is_stale(now: datetime | None = None) -> bool:
+    if not urlhaus_last_update:
+        return True
+    updated = parse_ts(urlhaus_last_update)
+    if updated is None:
+        return True
+    current = now or now_utc()
+    return (current - updated.astimezone(timezone.utc)).total_seconds() > URLHAUS_STALE_SECONDS
+
+
+def urlhaus_public_source() -> str:
+    template = URLHAUS_URL_TEMPLATE
+    if "{auth_key}" in template:
+        return template
+    # Do not echo malformed custom values: they may contain an embedded credential.
+    return "invalid_urlhaus_template"
+
+
+def _urlhaus_safe_error(exc: Exception) -> tuple[str, str]:
+    # Never include exception text: urllib errors can contain the full URL, including Auth-Key.
+    if isinstance(exc, urllib.error.HTTPError):
+        return "http_error", f"HTTP {exc.code}"
+    if isinstance(exc, urllib.error.URLError):
+        reason = exc.reason
+        return "network_error", f"network_error:{type(reason).__name__}"
+    return "refresh_error", f"refresh_error:{type(exc).__name__}"
+
+
 def refresh_urlhaus(force: bool = False) -> None:
-    global urlhaus_domains, urlhaus_ips, urlhaus_last_update, urlhaus_last_error, urlhaus_last_refresh_monotonic
+    global urlhaus_domains, urlhaus_ips, urlhaus_last_update, urlhaus_last_error, urlhaus_status, urlhaus_last_refresh_monotonic
     if not URLHAUS_ENABLED:
+        urlhaus_status = "disabled"
         urlhaus_last_error = "disabled"
         return
     now_mono = time.monotonic()
     if not force and urlhaus_last_refresh_monotonic and now_mono - urlhaus_last_refresh_monotonic < URLHAUS_REFRESH_SECONDS:
         return
     urlhaus_last_refresh_monotonic = now_mono
+    if not URLHAUS_AUTH_KEY:
+        urlhaus_status = "auth_key_missing"
+        urlhaus_last_error = "auth_key_missing"
+        if not urlhaus_domains and not urlhaus_ips:
+            load_urlhaus_cache()
+        print("URLhaus refresh skipped: Auth-Key not configured", flush=True)
+        return
+    if "{auth_key}" not in URLHAUS_URL_TEMPLATE:
+        urlhaus_status = "configuration_error"
+        urlhaus_last_error = "url_template_missing_auth_key_placeholder"
+        print("URLhaus refresh skipped: invalid endpoint template", flush=True)
+        return
     try:
-        req = urllib.request.Request(URLHAUS_URL, headers={"User-Agent": "Network-Sentinel-H24/2 M2"})
+        request_url = URLHAUS_URL_TEMPLATE.replace(
+            "{auth_key}", urllib.parse.quote(URLHAUS_AUTH_KEY, safe="")
+        )
+        req = urllib.request.Request(request_url, headers={"User-Agent": "Network-Sentinel-H24/2 M2"})
         with urllib.request.urlopen(req, timeout=URLHAUS_TIMEOUT_SECONDS) as r:
             raw = r.read(8 * 1024 * 1024)
         text = raw.decode("utf-8", errors="ignore")
         domains, ips = parse_urlhaus_hostfile(text)
         if not domains and not ips:
             raise RuntimeError("feed vuoto/non valido")
-        URLHAUS_CACHE.write_text(text, encoding="utf-8")
+        URLHAUS_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        tmp_cache = URLHAUS_CACHE.with_suffix(URLHAUS_CACHE.suffix + ".tmp")
+        tmp_cache.write_text(text, encoding="utf-8")
+        os.replace(tmp_cache, URLHAUS_CACHE)
         urlhaus_domains, urlhaus_ips = domains, ips
         urlhaus_last_update = now_utc().astimezone().isoformat(timespec="seconds")
+        urlhaus_status = "ok"
         urlhaus_last_error = None
         print(f"URLhaus: {len(domains)} domini, {len(ips)} IP caricati", flush=True)
     except Exception as exc:
-        urlhaus_last_error = str(exc)[:240]
+        urlhaus_status, urlhaus_last_error = _urlhaus_safe_error(exc)
         if not urlhaus_domains and not urlhaus_ips:
             load_urlhaus_cache()
-        print(f"URLhaus refresh warning: {urlhaus_last_error}", flush=True)
+        print(f"URLhaus refresh warning: {urlhaus_status}: {urlhaus_last_error}", flush=True)
 
 
 def domain_matches_urlhaus(name: str) -> str | None:
@@ -613,9 +666,12 @@ def build_snapshot() -> dict[str, Any]:
             "urlhaus": {
                 "enabled": URLHAUS_ENABLED,
                 "available": bool(urlhaus_domains or urlhaus_ips),
-                "source": URLHAUS_URL,
+                "source": urlhaus_public_source(),
                 "last_update": urlhaus_last_update,
+                "last_successful_update": urlhaus_last_update,
                 "last_error": urlhaus_last_error,
+                "status": urlhaus_status,
+                "stale": urlhaus_is_stale(),
                 "domain_indicators": len(urlhaus_domains),
                 "ip_indicators": len(urlhaus_ips),
             }

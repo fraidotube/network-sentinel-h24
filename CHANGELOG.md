@@ -2,6 +2,11 @@
 
 ## V2 - 21/12/2026
 
+### Security Collector 1.1.0-alpha2
+- Correzione URLhaus con Auth-Key da `SECURITY_URLHAUS_AUTH_KEY`, conservazione dell'ultimo feed valido, timestamp del successo e stato di obsolescenza espliciti.
+- Ricreato esclusivamente `sentinel-security-collector`; download autenticato riuscito, 563 domini, feed `ok` e non obsoleto.
+- API `/api/v1/security/summary` HTTP 200; campi precedenti conservati e nuovi campi disponibili. Container stabile (`restart=0`), nessun errore di refresh e nessun altro servizio ricreato.
+
 ### Sentinel API 7.1-alpha2
 - Centralizzata la versione applicativa in `services/sentinel-api/VERSION` e distribuita ricreando solo `sentinel-api`.
 - OpenAPI, `/health` e `core-readiness` espongono `7.1-alpha2`; payload consumati da Android e Web Panel verificati compatibili.

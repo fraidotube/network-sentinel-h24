@@ -3,6 +3,7 @@
 # app/*: original local Flutter project version 2.0.0+94; hashes verified before and after import. Installed phone reports versionCode 94; APK byte identity unverified.
 # Event Monitor Alpha3 correction hashes verified in the NAS build context and deployed image on 2026-12-21.
 # Sentinel API 7.1-alpha2 deployed 2026-12-21; source and runtime version verified.
+# Security Collector 1.1.0-alpha2 deployed 2026-12-21; source SHA verified in the running image.
 9590e0d616a30fc29437c8e613a7a2a88ed8ef45ccd36b846937711142309fc9  services/sentinel-api/app.py
 c24e2585ee389b8629e02b383d1e4379d1c829588ba5fc1abbd0ea6597ad09ef  services/sentinel-api/event_store.py
 25963bab9074536c1b93cb990a77090c5493ba1978c87b23b8ac2912f7f92929  services/sentinel-api/Dockerfile
@@ -39,7 +40,7 @@ d963a976aab1da7a24cbb8bc4c448930a79a9a1c3831575a010b07f6fc7220e3  services/senti
 2a8621ccd96a01888d596de855512a93707ae4701299866e848eac9641d0b268  services/sentinel-web-panel/templates/port_config.html
 0b6b7bd99be72902925a518be225131c40c6c2287c23f62a5165312a1a345abb  services/sentinel-web-panel/templates/port_detail.html
 226156a8009c969488452e7fafaabe178d1e62329740364ff13ddd3afb7661b1  services/sentinel-web-panel/templates/security.html
-20021ae0566e58af7a3813c497ab63c8c9cdf44dced0f15f3687d4ca76dd6885  services/sentinel-security-collector/security_sensor.py
+cbc2653c4e5c07d02a68e0d4559357efe7beccbea2f10cba33a6ff385f2e10b5  services/sentinel-security-collector/security_sensor.py
 78baa393f67855d0dd726ccc58a924c5b0841e52112a321269bb33db6744bf4f  services/sentinel-security-collector/Dockerfile
 12b1389c1300ee8aea2a9d750144299cad6bc4df4313f0e301c496d9ed97c438  services/sentinel-event-monitor/event_monitor.py
 233e24063cb19ecdf863202c82243e4c15f32ceebd20009dcafb48fcf6ccde18  services/sentinel-event-monitor/event_store.py

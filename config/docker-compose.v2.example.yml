@@ -282,7 +282,7 @@ services:
   sentinel-security-collector:
     build:
       context: ../services/sentinel-security-collector
-    image: network-sentinel-security-collector:v1.1.0-alpha1
+    image: network-sentinel-security-collector:v1.1.0-alpha2
     container_name: sentinel-security-collector
     restart: unless-stopped
     depends_on:
@@ -294,6 +294,9 @@ services:
       SECURITY_WINDOW_HOURS: "${SECURITY_WINDOW_HOURS:-24}"
       SECURITY_SNAPSHOT_INTERVAL: "${SECURITY_SNAPSHOT_INTERVAL:-5}"
       SECURITY_URLHAUS_ENABLED: "${SECURITY_URLHAUS_ENABLED:-true}"
+      SECURITY_URLHAUS_AUTH_KEY: "${SECURITY_URLHAUS_AUTH_KEY:-}"
+      SECURITY_URLHAUS_URL: "${SECURITY_URLHAUS_URL}"
+      SECURITY_URLHAUS_STALE_SECONDS: "${SECURITY_URLHAUS_STALE_SECONDS:-86400}"
       TZ: "${TZ}"
     volumes:
       - ${SENTINEL_HOST_ROOT}/sentinel-security-sensor/log:/suricata:ro

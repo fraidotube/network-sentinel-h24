@@ -16,7 +16,7 @@ La prima ricostruzione Android dal backup locale Alpha3 conteneva `2.0.0+93`. In
 | --- | --- | --- |
 | sentinel-api | `network-sentinel-api:v7.1-alpha1` | `sha256:d73a120942877e866f0775c97adbb0d0a113570f720894d78fb8d573ddd7fe96` |
 | sentinel-web-panel | `network-sentinel-web-panel:v0.19.0-alpha1` | `sha256:3f3774dff5f51f10dfe44dc1ccde085ada14a6dd99726fe396a9fd5c2fff31ce` |
-| sentinel-security-collector | `network-sentinel-security-collector:v1.1.0-alpha1` | `sha256:9e52b287a6cfb53224fba58d56c8b69ba586fe40f7e5c139376ecf85fa4370dc` |
+| sentinel-security-collector | `network-sentinel-security-collector:v1.1.0-alpha2` | `sha256:17b12cfbe211f5b333ac14ee3829191a1032604810bc51c8882621a3e39a24dd` |
 | sentinel-security-sensor | `jasonish/suricata:8.0.6` | `sha256:263ecdb249036141c6e0dcf980fb8403b8aada24bb8525084ae9d87372f143ba` |
 | sentinel-telegram-bot | `network-sentinel-telegram-bot:v5.1.0-alpha1` | `sha256:5c2be21778c41856f7b42cb46cbc88fa7eab46825facdf79ae1ff381cdd3c76b` |
 | sentinel-event-monitor | `network-sentinel-event-monitor:v2.0.0-alpha3` | `sha256:48078b0afcb04216b76cf68c1837ce4cc56d3b4c82b813f8a951ecf27c923e6c` |
@@ -66,3 +66,9 @@ Prima dell'importazione e' stata eseguita una ricerca mirata di chiavi private, 
 - Il template Telegraf locale e' stato analizzato con il parser TOML (`tomllib`) tramite stdin; non e' stato eseguito un test di raccolta SNMP o scrittura InfluxDB.
 - Dopo l'importazione Android `+94`, `flutter pub get`, `flutter test` e una build APK debug pulita sono riusciti. `flutter analyze` non riporta errori, ma termina con 31 warning o informazioni nel codice applicativo. La firma dell'APK debug coincide con quella dell'app installata. Il test locale e la configurazione Kotlin del progetto sono modifiche separate dai sorgenti recuperati; vedere [ANDROID_DEVELOPMENT.md](ANDROID_DEVELOPMENT.md).
 - Scansione mirata di 66 file candidati a Git: nessun hit per chiavi private, pattern comuni di token, credenziali negli URL o indirizzi email. Quattro file di sorgente contengono il nome NAS e uno un'etichetta di ubicazione.
+
+## Security Collector: URLhaus e packet drop (21/12/2026)
+
+Il runtime osservato aveva il feed URLhaus abilitato ma non aggiornato dal 21 ottobre; il Collector classificava il refresh come errore HTTP. Il sorgente recuperato usava l'endpoint keyless legacy. Il 21 dicembre e' stato ricreato esclusivamente `sentinel-security-collector` alla versione `1.1.0-alpha2`; il download autenticato e' riuscito, con 563 domini, status `ok`, aggiornamento alle 23:25:42+01:00 e `stale=false`. La chiave risiede solo nella configurazione privata persistente del NAS con permessi `0600`; non e' stata copiata nel repository o nei log.
+
+La correzione mantiene cache e timestamp dell'ultimo successo in caso di errore e aggiunge stato/obsolescenza mantenendo i campi API precedenti. API summary HTTP 200; container `restart=0`, nessun errore di refresh. Suricata ha riportato 15.985 drop kernel su circa 47,29 milioni di pacchetti (0,034%); nei due campioni disponibili i drop sono rimasti invariati e l'alert queue overflow era zero. I campioni successivi non mostrano saturazione CPU persistente. Cio' non attribuisce una causa ai drop; non e' stato cambiato alcun tuning.

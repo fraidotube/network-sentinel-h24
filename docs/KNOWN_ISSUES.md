@@ -1,6 +1,12 @@
 # Incongruenze note della baseline recuperata
 
-Queste osservazioni descrivono il codice di produzione recuperato. In questa fase non sono state applicate correzioni funzionali.
+Le note distinguono la baseline runtime dalle correzioni locali non ancora distribuite.
+
+## URLhaus Security Collector
+
+Il feed legacy keyless `urlhaus.abuse.ch/downloads/hostfile.txt` non e' piu' utilizzabile: URLhaus richiede un Auth-Key nei download e documenta gli export sotto `urlhaus-api.abuse.ch/v2/files/exports/{AUTH_KEY}/...`. Security Collector `1.1.0-alpha2` e' stato distribuito sul solo container: download riuscito, 563 domini, feed `ok` non obsoleto e API compatibile HTTP 200. La chiave risiede nella configurazione privata NAS (permessi `0600`) e non e' scritta nei log o nello snapshot API. Errori di refresh mantengono dataset e timestamp dell'ultimo successo, con stato e obsolescenza espliciti. Riferimento: [documentazione URLhaus](https://urlhaus.abuse.ch/api/).
+
+Il runtime ha mostrato 15.985 drop kernel su circa 47,29 milioni di pacchetti (circa 0,034%); nei due campioni disponibili i drop non sono aumentati. `alert_queue_overflow` era zero. I campioni CPU successivi non mostrano saturazione persistente; la causa dei drop non e' dimostrata. Nessun tuning Suricata e' stato modificato.
 
 ## Versione Sentinel API
 

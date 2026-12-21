@@ -19,7 +19,7 @@
 | D03 | Reachability separata dai controlli Kuma; niente ping/notification duplicate | V1 finale e Kuma Bridge v1.3.0 storici | Monitor attivi V2 da verificare |
 | T01 | Topologia: attachment, host, uplink, unmanaged, wireless e binding 1:1 | Alpha71/73/75 e PASS V1 su ramo passivo | Copertura reale V2 da verificare |
 | T02 | Sensore SPAN passivo: ruolo/porta corretti, nessun device inventato | Decisione nell'handoff esterno; il codice API applica `role=sensor`, link monitorato e `device_id=null` | Configurazione effettiva V2 da verificare |
-| S01 | Security summary API/App/Web coerente con collector e sensore | Endpoint, pagina Android e template Web presenti | Dati e permessi end-to-end aperti |
+| S01 | Security summary API/App/Web coerente con collector e sensore | Runtime 21/12: Collector riceve EVE, URLhaus autenticato `ok`/fresh e API espone campi legacy e additivi. Event Monitor non consuma eventi Security | PASS parziale: API/Collector verificati; integrazione lifecycle Event Monitor assente |
 | M01 | Backup e preflight, checksum reale; restore solo in ambiente isolato | Gate backup PASS V1 finale; nessun restore totale V1 | Backup V2 e restore da verificare separatamente |
 | W01 | Web HTTPS, login/TOTP, sessione/CSRF, step-up e permessi | Gate reali V1 finale; Web V2 recuperato | Regressione sicurezza V2 aperta |
 | A01 | Flutter pub get, analyze, test e APK debug; package/versione/firma | `pub get` e un test PASS; analyze 31 avvisi senza errori ma exit 1; build debug PASS, firma compatibile | PASS tecnico; warning aperti |
