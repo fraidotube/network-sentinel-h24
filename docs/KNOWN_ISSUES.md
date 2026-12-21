@@ -1,0 +1,45 @@
+# Incongruenze note della baseline recuperata
+
+Queste osservazioni descrivono il codice di produzione recuperato. In questa fase non sono state applicate correzioni funzionali.
+
+## Versione Sentinel API
+
+L'immagine attiva e' `network-sentinel-api:v7.1-alpha1` e `services/sentinel-api/app.py` dichiara `7.1-alpha1` nell'istanza FastAPI (riga 76). Lo stesso file restituisce ancora `7.0-alpha3` in due payload di stato (righe 2089 e 2209). Il file sorgente `services/sentinel-api/VERSION` contiene `7.0-alpha2` e non viene copiato nell'immagine. La versione osservata dipende quindi dall'endpoint interrogato. La discrepanza resta intenzionalmente invariata nel consolidamento.
+
+## Event Monitor: differenza rispetto a pre-orphan-fix del 7 novembre 2026
+
+La copia `event_monitor.py.pre-orphan-fix-20261107-190642` sul NAS ha SHA-256 `e9841ad9ad8824a7959535329b4789cd553430e76b2a513741c182c60eedd0ea`, identico al backup locale V2 alpha3. Il file corrente nell'immagine, sul NAS e nel repository ha SHA-256 `079b36e9f6b00cf240dfff6cba337fadc72890ede342ccd068421da945ed9983`.
+
+Il diff introduce `latest_open_monitoring_event_id()`: apre in sola lettura il database eventi, cerca l'ultimo record `system.monitoring_interruption` con `correlation_key = home_system_availability` e `lifecycle_status = open`, e restituisce il relativo ID. Nel percorso di startup gap, `incident_event_id` usa quell'ID se presente; in sua assenza chiama `DB.record(...)` come prima. La funzione restituisce `None` in caso di errore di lettura. Non sono emerse altre modifiche nel diff di questi due file. Non sono stati eseguiti test funzionali sul database di produzione.
+
+## Riproducibilita' del deploy
+
+Il template Compose V2 rappresenta tag e servizi rilevati, ma il file Compose operativo e la configurazione effettiva di Telegraf e Suricata non sono stati importati. Vedere [BASELINE_GAPS.md](BASELINE_GAPS.md). `grafana/grafana:latest`, `louislam/uptime-kuma:1` e `influxdb:2` sono tag mobili: gli ID immagine nel documento di baseline identificano la rilevazione di questa sessione.
+
+L'immagine FRITZ Collector contiene una copia non eseguita di `/app/telegram_bot.py` con SHA-256 `e7abc8d9fe3da3e26399d4c861e5f5bdbe81d6b4dffa7fee6786d6efefbca7cb`, identica alla V1 locale. Il container Telegram Bot dedicato esegue invece la revisione V2 con SHA-256 `7463cf41f0b13259787ebfd506c0b11ff24f0564d144dd5a1d7c1fd8c34f32af`, uguale al file NAS importato. Il Dockerfile comune include entrambi i moduli: ricostruire una delle due immagini dal contesto corrente cambierebbe anche il file non eseguito. Nessuna immagine e' stata ricostruita in questa sessione.
+
+Nel Telegram Bot V2 non compaiono piu' quattro nomi di funzione presenti nella V1 (`pending_devices`, `save_authorized`, `send_new_device`, `unknown_notifier`); compaiono `sentinel_api` e `api_devices`, con chiamate all'API per le operazioni sui dispositivi. Il file importato e' identico a quello eseguito in produzione. L'equivalenza funzionale di tutti i percorsi V1 non e' stata provata con test end-to-end; nessuna ulteriore rimozione o modifica applicativa e' stata effettuata nel consolidamento.
+
+## Validazione Android in Development
+
+Development contiene ora i sorgenti `2.0.0+94` del progetto originale. La correzione separata del test storico che usava `MyApp` permette a `flutter test` di passare (un test). `flutter analyze` non riporta errori, ma termina ancora con 31 warning o informazioni nel codice applicativo; non sono stati corretti in questa fase. La prima build debug e' fallita per il conflitto delle cache incrementali Kotlin fra i dischi `C:` e `D:`. Con due opzioni limitate ad `app/android/gradle.properties`, una nuova build pulita e' riuscita. La versione installata sul telefono e' numericamente `+94` e usa lo stesso certificato della build locale, ma la corrispondenza dei byte dell'APK e il funzionamento con il backend restano da verificare. Vedere [ANDROID_BASELINE.md](ANDROID_BASELINE.md) e [ANDROID_DEVELOPMENT.md](ANDROID_DEVELOPMENT.md).
+
+## Diagnostica ricevuta dall'handoff: incidente Kuma non riconciliato
+
+Le evidenze iniziali dell'handoff sono state poi confermate su API e SQLite. Durante il rollback Alpha2 ha risolto #3085 creando #3126 con durata `175848` secondi; la continuita' DOWN non e' dimostrata e quel valore non e' attendibile. Il deploy Alpha3 del 21 dicembre ha preservato entrambi i record e non ha prodotto ulteriori RESTORED o notifiche duplicate. I dettagli runtime correnti sono in [PRODUCTION_BASELINE.md](PRODUCTION_BASELINE.md).
+
+## Riconciliazione incidenti Kuma - Event Monitor Alpha3
+
+Il primo deploy Alpha3 ha fallito perche' la riconciliazione ripristinava il contatore a zero a ogni ciclo, impedendo a `CONFIRM_RECOVERIES=2` di completarsi. La correzione inizializza il contatore una sola volta e conserva la classificazione iniziale della continuita'. Alpha3 e' stata poi validata su quattro cicli reali, senza nuovi incidenti di servizio, RESTORED o notifiche duplicate; il container e' rimasto stabile.
+
+#3085 e #3126 sono preservati. La durata `175848` secondi di #3085 fu calcolata da Alpha2 durante il rollback senza continuita' DOWN dimostrata: e' storicamente non attendibile. Non e' stata corretta nei record; Alpha3 non ha aggiunto una seconda risoluzione.
+
+## Readiness e topologia V2 da riverificare
+
+L'handoff riporta readiness e completezza topologica non raggiunte in dicembre. Il freeze V1 documenta invece un gate verde nell'agosto 2026: sono stati e versioni diverse, non una contraddizione da risolvere forzando dati. Le misure dettagliate e la topologia privata non sono ripubblicate. Verificare in sola lettura lo stato attuale e le cause dei gate, inclusi attachment e sensore passivo, prima di proporre modifiche.
+
+## Documenti storici e stato corrente
+
+README, changelog e alcuni README di servizio descrivono tappe V1 o Web Panel anteriori alla baseline V2. La [cronologia](PROJECT_CONTEXT.md) distingue freeze preliminare, V1 finale e produzione V2. Non usare una versione storica di README come prova del runtime corrente. Il vecchio handoff Git assumeva un repository privato; la pubblicazione attuale richiede una nuova review di privacy e sicurezza. Le policy V1 di backup e restore, e le funzioni del backlog V2, vanno confermate nel codice prima di essere dichiarate presenti o assenti nella V2.
+
+La documentazione V1 gia' tracciata contiene nomi di apparati e, nella guida installazione, indirizzi LAN esemplificativi. La V1 congelata non e' stata modificata. Prima di un push pubblico occorre decidere come gestire questa esposizione storica, considerando anche la cronologia Git; la scansione dei nuovi documenti non risolve il contenuto gia' presente nella V1. Anche i default topologici nel sorgente API richiedono review separata.

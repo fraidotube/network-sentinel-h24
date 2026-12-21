@@ -1,0 +1,33 @@
+# Decisioni architetturali riconciliate
+
+Le decisioni seguenti provengono dal [contratto SAFE V1](freeze/NETWORK_SENTINEL_SAFE_CONTRACT_V1.md), dal [freeze finale](freeze/NETWORK_SENTINEL_V1_FINAL_FROZEN.md), dalle note Alpha consultate e dai sorgenti correnti. Sono invarianti da preservare; la presenza di codice V2 e' distinta da una nuova prova runtime. Le fonti esterne sono elencate in [PROJECT_CONTEXT](PROJECT_CONTEXT.md#fonti-consultate).
+
+## ADR-01 — Una sola autorita' per gli incidenti
+
+FRITZ Collector, Reachability, SNMP/Telegraf, Kuma Bridge e Security Collector producono osservazioni tecniche. Event Monitor decide correlazione, severita', lifecycle e notifiche autonome; Event Store conserva la storia, API espone e gestisce operazioni autorizzate. Android, Web Panel e Telegram non classificano nuovamente gli incidenti. Il codice V2 conserva `parent_event_id` e `correlated_child`; il comportamento completo non e' stato ritestato. Fonte: [freeze V1](freeze/NETWORK_SENTINEL_BASELINE_CORE_AND_APP_FREEZE.md), Alpha76, [baseline produzione](PRODUCTION_BASELINE.md).
+
+## ADR-02 — Reachability e Kuma hanno scopi distinti
+
+Reachability governa la raggiungibilita' dei dispositivi. Kuma controlla servizi HTTP/HTTPS, TCP, RTSP e DNS applicativo quando distinto; non deve creare ping duplicati o un inventario parallelo. I monitor Kuma associati a device possono ereditare una dipendenza strutturale; con binding presente e topologia assente non si inventa una correlazione per nome. La nota Alpha69 registra questo caso in test sintetici; il README Kuma Bridge v1.3.0 documenta la rimozione dei ping/notifiche native ridondanti. Verificare lo stato effettivo V2 prima di modificare monitor. Fonte: Alpha69, [guida V1](installation/NETWORK_SENTINEL_H24_GUIDA_INSTALLAZIONE_CREDENZIALI_V1.md), [freeze](freeze/NETWORK_SENTINEL_V1_FINAL_FROZEN.md).
+
+## ADR-03 — Topologia canonica e percorso di osservazione
+
+`network_topology.json` e' la sorgente canonica dei legami. Alpha71 consente piu' dispositivi dietro una sola porta managed solo mediante un nodo `unmanaged_switch`, passivo e privo di monitoraggio proprio. Alpha73 introduce `sentinel_host` come radice del percorso osservato e la porta principale; il watchdog esterno copre la perdita dell'host, che non puo' certificare da solo il proprio spegnimento. Alpha75 usa `nodes[].device_id` per un binding esplicito 1:1 fra nodo infrastrutturale e device registrato, evitando doppia dipendenza. Il codice API corrente contiene i tipi e le validazioni corrispondenti; nessuna topologia privata viene riportata qui. Fonte: Alpha71/73/75, [freeze V1](freeze/NETWORK_SENTINEL_BASELINE_CORE_AND_APP_FREEZE.md).
+
+Un dato mancante o un antenato non osservabile non prova che tutti i target a valle siano guasti. Non inferire attachment da MAC, nome, vicinanza temporale o stato offline. Link fisico, attachment e stato del device sono concetti diversi. La completezza della topologia V2 richiede prova attuale, non i gate verdi storici.
+
+## ADR-04 — Lifecycle e presentazione eventi
+
+Distinguere incidenti aperti, risolti e registrazioni istantanee. ACK/letto non chiude l'incidente e non riduce da solo la severita'. Recovery deve riferirsi all'incidente corretto e preservare storia, timestamp e parent. Alpha76 espone `incident-context` senza dedurre cause nell'app. Alpha83 evita un falso lifecycle per eventi `notification_policy=silent`; Alpha84 usa `event.ui.visible` come decisione autorevole della visibilita'. Sono comportamenti storici da preservare e ritestare in V2. Fonte: Alpha76/83/84, [manifest freeze app](freeze/APP_FEATURE_FREEZE_MANIFEST.md), [problemi noti](KNOWN_ISSUES.md).
+
+## ADR-05 — Onboarding e sensore passivo
+
+V2 Alpha3 definisce `PENDING`, `REGISTERED`, `IGNORED` con azioni coerenti in API, Android, Web e Telegram. Gli ignorati restano nell'inventario ma non entrano automaticamente in topologia o nei conteggi operativi; Event Monitor resta autorita' di `device.discovered`. Il pacchetto Alpha3 e il codice V2 mostrano gli stati e le azioni; il flusso reale completo non e' stato ritestato in questa riconciliazione. La NIC passiva di mirroring non va registrata come normale dispositivo. Il codice API corrente normalizza `role=sensor` con `monitor_link=true`, `expected_up=true`, `device_id=null` e alert sui contatori disattivati; resta da verificare la configurazione operativa effettiva della porta. Fonte: Alpha3, `Codex-Handoff/docs/ARCHITECTURAL_DECISIONS.md`, [baseline produzione](PRODUCTION_BASELINE.md), `services/sentinel-api/app.py`.
+
+## ADR-06 — Sicurezza e gestione
+
+Web Panel e' il piano di management. Nella V1 finale furono introdotti HTTPS, login con password e TOTP, sessione/CSRF, credenziali mascherate e step-up; il piano amministrativo coinvolge API e Maintenance con chiavi separate e nomi di variabile consentiti esplicitamente. Questi sono gate storici, non prova delle sessioni/policy V2 odierne. Security Sensor/Collector alimentano osservazioni e l'API espone `security/summary`; non diventano una nuova autorita' di correlazione. Il watchdog esterno resta indipendente dall'allarmistica interna. Fonte: [freeze finale](freeze/NETWORK_SENTINEL_V1_FINAL_FROZEN.md), `Backup/.../CONTROLLED_REOPEN_V1_ADMIN.md`, [baseline produzione](PRODUCTION_BASELINE.md).
+
+## ADR-07 — Baseline, riproducibilita' e release
+
+V1 resta immutabile; V2 vive su branch dedicato. Manifest dei sorgenti recuperati, test locale e opzioni di build sono distinti. Un tag immagine o un numero di versione non prova identita' dei byte. Template Compose pubblicabili non sostituiscono configurazioni operative; il vecchio handoff Git privato non si applica automaticamente a un repository pubblico. Il restore completo e la rotazione transazionale erano esplicitamente fuori dalla V1: lo stato V2 va accertato nel codice e con test isolati. Fonte: [freeze finale](freeze/NETWORK_SENTINEL_V1_FINAL_FROZEN.md), [backlog V2](roadmap/V2_BACKLOG.md), [lacune](BASELINE_GAPS.md).

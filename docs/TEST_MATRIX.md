@@ -1,0 +1,32 @@
+# Matrice di test e stato delle prove
+
+**PASS V1** indica un risultato riportato nei documenti freeze del 2026; **presenza V2** indica solo codice o artefatto trovato; **aperto** richiede nuova prova. La matrice e' un piano di regressione, non autorizza test fisici, scritture, installazioni o deploy. Le fonti sono in [PROJECT_CONTEXT](PROJECT_CONTEXT.md#fonti-consultate); i dettagli Android sono in [ANDROID_DEVICE_TESTING](ANDROID_DEVICE_TESTING.md).
+
+| ID | Scenario e criterio | Evidenza acquisita | Stato V2 |
+| --- | --- | --- | --- |
+| B01 | Baseline: branch, V1 immutabile, provenienza e hash | 59 file server recuperati, 48 confrontati con immagini; manifest 62/62 e test 1/1 al 20 dicembre | PASS sorgenti; commit e review pubblicazione aperti |
+| B02 | Riproducibilita' server: Dockerfile, Compose, Telegraf, Suricata e provisioning | Template e parsing descritti in [PRODUCTION_BASELINE](PRODUCTION_BASELINE.md) | Installazione completa isolata aperta |
+| B03 | Stato essenziali, watchdog e readiness coerenti con osservazioni | Gate verde riportato nel freeze V1 | Stato runtime V2 da riverificare |
+| E01 | Servizio UP→DOWN→UP: un incidente logico e recovery coerente | Event Monitor V1 e test storici; codice V2 presente | Regressione V2 aperta |
+| E02 | Restart con incidente aperto e startup gap: niente duplicati o recovery inventato | Diff novembre documentato in [KNOWN_ISSUES](KNOWN_ISSUES.md) | Fixture e test V2 aperti |
+| E03 | Due incidenti aperti sullo stesso entity: non lasciare orfani, non chiudere altri record | Sintomo riportato nell'handoff esterno, non riverificato qui | Priorita' diagnostica; fixture necessaria |
+| E04 | Perdita di osservazione: target a valle `Non verificabile`, no falsa cascata | PASS V1 con sorgente metriche fermata, nel freeze | Regressione V2 aperta |
+| E05 | Guasto topologico a monte: root/child, parent, dedup notifiche e recovery | PASS V1 su porta e device nel freeze; Alpha69/71/73/75/76 documentano modello | Regressione V2 aperta |
+| E06 | ACK/letto distinto da risoluzione e severita' | PASS V1 critical/ACK/recovery nel freeze | Regressione V2 aperta |
+| E07 | Notifiche Telegram/FCM/center, categorie, Quiet/Emergency e dedup | PASS V1 Quiet Mode, notifiche e recovery; Alpha17/68 | Regole e consegna V2 aperte |
+| D01 | Onboarding PENDING→IGNORED→PENDING e REGISTERED coerente su client, nessuna auto-topologia | Alpha3 descrive test richiesto e codice V2 espone azioni | Test end-to-end V2 aperto |
+| D02 | Policy impatto e notifiche per-device indipendenti | Alpha60 e freeze V1 | Regressione V2 aperta |
+| D03 | Reachability separata dai controlli Kuma; niente ping/notification duplicate | V1 finale e Kuma Bridge v1.3.0 storici | Monitor attivi V2 da verificare |
+| T01 | Topologia: attachment, host, uplink, unmanaged, wireless e binding 1:1 | Alpha71/73/75 e PASS V1 su ramo passivo | Copertura reale V2 da verificare |
+| T02 | Sensore SPAN passivo: ruolo/porta corretti, nessun device inventato | Decisione nell'handoff esterno; il codice API applica `role=sensor`, link monitorato e `device_id=null` | Configurazione effettiva V2 da verificare |
+| S01 | Security summary API/App/Web coerente con collector e sensore | Endpoint, pagina Android e template Web presenti | Dati e permessi end-to-end aperti |
+| M01 | Backup e preflight, checksum reale; restore solo in ambiente isolato | Gate backup PASS V1 finale; nessun restore totale V1 | Backup V2 e restore da verificare separatamente |
+| W01 | Web HTTPS, login/TOTP, sessione/CSRF, step-up e permessi | Gate reali V1 finale; Web V2 recuperato | Regressione sicurezza V2 aperta |
+| A01 | Flutter pub get, analyze, test e APK debug; package/versione/firma | `pub get` e un test PASS; analyze 31 avvisi senza errori ma exit 1; build debug PASS, firma compatibile | PASS tecnico; warning aperti |
+| A02 | Avvio su telefono e connessione API V2 | Package installato +94 e processo attivo rilevati; APK locale non installato | UI/API non testate |
+| A03 | Dashboard, dispositivi, eventi, topologia, servizi, sicurezza, impostazioni | Sorgenti e piano in [ANDROID_DEVICE_TESTING](ANDROID_DEVICE_TESTING.md) | Test dispositivo aperti |
+| A04 | WireGuard manuale, auto fuori LAN, background/resume, uscita e riapertura | PASS storico V1 nel manifest app freeze | Regressione V2 aperta |
+| A05 | Aggiornamento senza perdita dati | Certificato debug locale uguale all'installato; versione `2.0.0+94` | Nessuna installazione autorizzata/eseguita |
+| G01 | Pubblicazione: diff, secret scan, riferimenti, commit/push | Controlli locali parziali documentati; repository segnalato pubblico | Review finale e autorizzazione aperte |
+
+I casi con effetti reali vanno eseguiti solo su fixture/staging o con autorizzazione specifica e rollback. Un test di porta, VPN, notifica o restore puo' alterare il servizio; non usarlo come semplice controllo di lettura. Il difetto di lifecycle riportato nell'handoff richiede prima una fixture riproducibile, non una modifica diretta del database.

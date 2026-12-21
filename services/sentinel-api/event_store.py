@@ -43,6 +43,8 @@ def _event_category(event: dict[str, Any]) -> str:
 
     if "backup" in event_type:
         return "backup"
+    if event_type.startswith("topology."):
+        return "network"
     if event_type.startswith("user_action."):
         return "user"
     if entity_type == "device":
@@ -166,6 +168,19 @@ def _event_presentation(event: dict[str, Any]) -> dict[str, Any]:
     elif event_type == "incident.batch_notification":
         title = "Riepilogo anomalie" if severity == "CRITICO" else "Riepilogo ripristini"
         message = "Sono stati raggruppati più cambiamenti rilevati nello stesso ciclo di controllo."
+    elif event_type == "device.discovered":
+        details = event.get("details") if isinstance(event.get("details"), dict) else {}
+        ip = str(details.get("ip") or "").strip()
+        title = "Nuovo dispositivo rilevato"
+        message = f"{entity or 'Dispositivo sconosciuto'} non è ancora registrato."
+        if ip and ip not in {"none", "unknown"}:
+            message += f" IP: {ip}."
+    elif event_type == "topology.unexpected_port_link":
+        title = f"Collegamento inatteso — {entity or 'porta di rete'}"
+        message = "La porta è configurata come libera ma risulta fisicamente attiva. Verificare il collegamento e aggiornare la topologia se previsto."
+    elif event_type == "topology.unexpected_port_link.restored":
+        title = f"Discrepanza topologica risolta — {entity or 'porta di rete'}"
+        message = "La porta configurata come libera è tornata senza collegamento attivo."
     elif event_type == "network.switch_port.down":
         title = f"{entity or 'Porta di rete'} scollegata"
         message = "La porta configurata come attiva non rileva più il collegamento."

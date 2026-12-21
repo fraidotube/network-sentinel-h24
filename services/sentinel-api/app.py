@@ -67,11 +67,13 @@ FILES = {
     "kuma_bindings": DATA_DIR / "kuma_device_bindings.json",
     "monitoring_status": DATA_DIR / "monitoring_status.json",
     "collector_status": DATA_DIR / "collector_status.json",
+    "discovery_decisions": DATA_DIR / "device_discovery_decisions.json",
+    "security_sensor": DATA_DIR / "security_sensor_snapshot.json",
 }
 
 app = FastAPI(
     title="Network Sentinel API",
-    version="6.27-alpha1",
+    version="7.1-alpha1",
     description="API locale Network Sentinel H24 con monitoraggio e gestione dispositivi",
 )
 
@@ -83,21 +85,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
 def require_api_key(x_api_key: str | None = Header(default=None)) -> None:
     if not API_KEY:
         raise HTTPException(status_code=503, detail="SENTINEL_API_KEY non configurata")
     if x_api_key != API_KEY:
         raise HTTPException(status_code=401, detail="API key non valida")
 
-
 def require_admin_key(x_admin_key: str | None = Header(default=None)) -> None:
     if not ADMIN_API_KEY:
         raise HTTPException(status_code=503, detail="SENTINEL_ADMIN_API_KEY non configurata")
     if x_admin_key != ADMIN_API_KEY:
         raise HTTPException(status_code=401, detail="Chiave amministrativa non valida")
-
-
 
 def fritz() -> FritzConnection:
     if not FRITZ_USER or not FRITZ_PASSWORD:
@@ -112,7 +110,6 @@ def fritz() -> FritzConnection:
         use_cache=True,
     )
 
-
 def host_reachable(ip: str | None) -> bool:
     if not ip or ip in {"none", "unknown"}:
         return False
@@ -126,15 +123,11 @@ def host_reachable(ip: str | None) -> bool:
     )
     return result.returncode == 0
 
-
-
-
 ALLOWED_METRIC_RANGES = {
     "6h": ("-6h", "5m"),
     "24h": ("-24h", "15m"),
     "7d": ("-7d", "1h"),
 }
-
 
 def influx_query(flux: str) -> list[dict[str, str]]:
     if not INFLUX_TOKEN:
@@ -191,13 +184,11 @@ def influx_query(flux: str) -> list[dict[str, str]]:
 
     return rows
 
-
 def number_or_none(value: Any) -> float | None:
     try:
         return float(value)
     except (TypeError, ValueError):
         return None
-
 
 PORT_NAMES = {
     "port1": "Porta 1 - Libera",
@@ -212,13 +203,11 @@ PORT_NAMES = {
 
 FREE_PORTS = {"port1", "port8"}
 
-
 def port_sort_key(port_id: str) -> int:
     try:
         return int(port_id.replace("port", ""))
     except ValueError:
         return 999
-
 
 def network_metric_totals(fields: list[str], start: str) -> dict[str, float]:
     field_filter = " or ".join(
@@ -243,7 +232,6 @@ def network_metric_totals(fields: list[str], start: str) -> dict[str, float]:
             totals[port_id] = totals.get(port_id, 0.0) + value
     return totals
 
-
 def network_port_status() -> dict[str, int]:
     flux = f"""from(bucket: "{INFLUX_BUCKET}")
   |> range(start: -10m)
@@ -262,7 +250,6 @@ def network_port_status() -> dict[str, int]:
         if port_id and value is not None:
             status[port_id] = int(value)
     return status
-
 
 def network_port_speeds() -> dict[str, float]:
     flux = f"""from(bucket: "{INFLUX_BUCKET}")
@@ -283,7 +270,6 @@ def network_port_speeds() -> dict[str, float]:
             speeds[port_id] = value
     return speeds
 
-
 def _state_label(state: str) -> str:
     return {
         "up": "Operativo",
@@ -292,13 +278,11 @@ def _state_label(state: str) -> str:
         "unknown": "Non verificabile",
     }.get(state, "Non verificabile")
 
-
 def _monitor_service_state(item: Any) -> str:
     if not isinstance(item, dict):
         return "unknown"
     value = str(item.get("state", "unknown")).strip().lower()
     return value if value in {"up", "down", "unknown"} else "unknown"
-
 
 def _aggregate_component_group(
     components: list[dict[str, Any]],
@@ -332,12 +316,9 @@ def _aggregate_component_group(
         },
     }
 
-
 def _monitoring_file_snapshot() -> dict[str, Any]:
     data = load_json(FILES["monitoring_status"], {})
     return data if isinstance(data, dict) else {}
-
-
 
 def _collector_identity_snapshot() -> dict[str, Any]:
     data = load_json(FILES["collector_status"], {})
@@ -367,7 +348,6 @@ def _kuma_active_monitors() -> list[dict[str, Any]]:
         item["state"] = status if status in {"up", "down"} else "unknown"
         result.append(item)
     return result
-
 
 @app.get("/api/v1/system-status", dependencies=[Depends(require_api_key)])
 def system_status() -> dict[str, Any]:
@@ -467,7 +447,6 @@ def system_status() -> dict[str, Any]:
         "services": app_services,
     }
 
-
 def _sentinel_host_component(raw: Any, key: str, label: str) -> dict[str, Any]:
     item = raw if isinstance(raw, dict) else {}
     return {
@@ -477,7 +456,6 @@ def _sentinel_host_component(raw: Any, key: str, label: str) -> dict[str, Any]:
         "reason": item.get("reason"),
         "details": item.get("details", {}) if isinstance(item.get("details", {}), dict) else {},
     }
-
 
 def _healthchecks_watchdog_status() -> dict[str, Any]:
     """Legge il check esterno Healthchecks.io senza trasformarlo in allarmistica interna."""
@@ -584,7 +562,6 @@ def _healthchecks_watchdog_status() -> dict[str, Any]:
     HEALTHCHECKS_CACHE["updated_at"] = now
     HEALTHCHECKS_CACHE["value"] = dict(value)
     return value
-
 
 @app.get("/api/v1/sentinel-host-status", dependencies=[Depends(require_api_key)])
 def sentinel_host_status() -> dict[str, Any]:
@@ -704,7 +681,6 @@ def sentinel_host_status() -> dict[str, Any]:
         "external_watchdog": _healthchecks_watchdog_status(),
     }
 
-
 WRITE_LOCK = Lock()
 
 INTERNET_STATE_CACHE: dict[str, Any] = {
@@ -714,25 +690,20 @@ INTERNET_STATE_CACHE: dict[str, Any] = {
 INTERNET_STATE_CACHE_TTL = 15.0
 EVENT_STORE = EventStore(FILES["events_db"])
 
-
 class NicknameRequest(BaseModel):
     nickname: str = Field(min_length=1, max_length=64)
-
 
 class RegisterRequest(BaseModel):
     nickname: str | None = Field(default=None, max_length=64)
     category: str = "other"
     service_controls: list[str] = []
 
-
 class InternetAccessRequest(BaseModel):
     blocked: bool
-
 
 class StateNotificationRequest(BaseModel):
     enabled: bool
     impact: str | None = None
-
 
 class DeviceMonitoringProfileRequest(BaseModel):
     notifications_enabled: bool
@@ -741,29 +712,23 @@ class DeviceMonitoringProfileRequest(BaseModel):
     parent_node_id: str | None = None
     parent_port: int | None = None
 
-
 class FcmTokenRequest(BaseModel):
     token: str
     platform: str = "android"
     device_name: str = "Network Sentinel Android"
 
-
 class DeviceCategoryRequest(BaseModel):
     category: str
-
 
 class RemoveDeviceRequest(BaseModel):
     remove_service_controls: bool = False
 
-
 class DeviceServiceControlsRequest(BaseModel):
     controls: list[str] = []
-
 
 class KumaMonitorControlRequest(BaseModel):
     active: bool | None = None
     alerts_enabled: bool | None = None
-
 
 class TopologyNode(BaseModel):
     id: str
@@ -784,7 +749,6 @@ class TopologyNode(BaseModel):
     ports: int = 0
     notes: str = ""
 
-
 class TopologyLink(BaseModel):
     id: str
     from_node: str
@@ -792,7 +756,6 @@ class TopologyLink(BaseModel):
     to_node: str
     to_port: int | None = None
     enabled: bool = True
-
 
 class TopologyPortAssignment(BaseModel):
     node_id: str
@@ -810,7 +773,6 @@ class TopologyPortAssignment(BaseModel):
     downstream_node_id: str | None = None
     upstream_node_id: str | None = None
 
-
 class PortConfigurationRequest(BaseModel):
     label: str = ""
     device_id: str | None = None
@@ -826,16 +788,13 @@ class PortConfigurationRequest(BaseModel):
     downstream_node_id: str | None = None
     upstream_node_id: str | None = None
 
-
 class TopologyWirelessAssignment(BaseModel):
     device_id: str
     parent_node_id: str
 
-
 class TopologyPassiveAssignment(BaseModel):
     device_id: str
     parent_node_id: str
-
 
 class TopologyRequest(BaseModel):
     version: int = 1
@@ -845,7 +804,6 @@ class TopologyRequest(BaseModel):
     wireless_assignments: list[TopologyWirelessAssignment] = []
     passive_assignments: list[TopologyPassiveAssignment] = []
 
-
 class NotificationChannelSettings(BaseModel):
     enabled: bool = True
     devices: bool = True
@@ -854,27 +812,21 @@ class NotificationChannelSettings(BaseModel):
     recovery: bool = True
     info: bool = True
 
-
 class NotificationSettingsRequest(BaseModel):
     telegram: NotificationChannelSettings
     fcm: NotificationChannelSettings
 
-
 class QuietModeRequest(BaseModel):
     enabled: bool
-
 
 class EventReadRequest(BaseModel):
     reader_id: str = Field(default="owner", min_length=1, max_length=64)
 
-
 class EventAcknowledgeRequest(BaseModel):
     reader_id: str = Field(default="owner", min_length=1, max_length=64)
 
-
 class NormalModeRequest(BaseModel):
     restore_previous: bool = True
-
 
 def save_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -889,8 +841,6 @@ def save_json(path: Path, data: Any) -> None:
         encoding="utf-8",
     )
     temporary.replace(path)
-
-
 
 NOTIFICATION_DEFAULTS = {
     "telegram": {
@@ -911,7 +861,6 @@ NOTIFICATION_DEFAULTS = {
     }
 }
 
-
 def notification_settings() -> dict[str, Any]:
     raw = load_json(FILES["notification_settings"], {})
     result: dict[str, Any] = {}
@@ -929,7 +878,6 @@ def notification_settings() -> dict[str, Any]:
 
     return result
 
-
 def save_notification_settings(data: dict[str, Any]) -> dict[str, Any]:
     normalized: dict[str, Any] = {}
     for channel in ("telegram", "fcm"):
@@ -946,7 +894,6 @@ def save_notification_settings(data: dict[str, Any]) -> dict[str, Any]:
     save_json(FILES["notification_settings"], normalized)
     return normalized
 
-
 def quiet_mode() -> dict[str, Any]:
     raw = load_json(FILES["quiet_mode"], {})
     if not isinstance(raw, dict):
@@ -956,7 +903,6 @@ def quiet_mode() -> dict[str, Any]:
         "updated_at": raw.get("updated_at"),
     }
 
-
 def save_quiet_mode(enabled: bool) -> dict[str, Any]:
     data = {
         "enabled": bool(enabled),
@@ -965,11 +911,15 @@ def save_quiet_mode(enabled: bool) -> dict[str, Any]:
     save_json(FILES["quiet_mode"], data)
     return data
 
-
-
-
 DEFAULT_NETWORK_TOPOLOGY = {'version': 1, 'updated_at': None, 'nodes': [{'id': 'ceccabox', 'name': 'CeccaBox', 'type': 'router', 'ip': '192.168.10.1', 'model': 'FRITZ!Box 7590', 'location': 'Casa', 'enabled': True, 'monitor': True, 'ports': 4, 'notes': ''}, {'id': 'switch-principale', 'name': 'SwitchPrincipale', 'type': 'switch', 'ip': '192.168.10.250', 'model': 'D-Link DGS-1100-08PV2 A1', 'location': 'Locale tecnico', 'enabled': True, 'monitor': True, 'ports': 8, 'notes': ''}], 'links': [{'id': 'link-ceccabox-switch-principale', 'from_node': 'ceccabox', 'from_port': 4, 'to_node': 'switch-principale', 'to_port': 4, 'enabled': True}], 'port_assignments': [{'node_id': 'switch-principale', 'port': 1, 'label': 'Libera', 'device_id': None, 'enabled': False}, {'node_id': 'switch-principale', 'port': 2, 'label': 'Camera ingresso', 'device_id': None, 'enabled': True}, {'node_id': 'switch-principale', 'port': 3, 'label': 'Camera scale', 'device_id': None, 'enabled': True}, {'node_id': 'switch-principale', 'port': 4, 'label': 'Uplink CeccaBox', 'device_id': 'ceccabox', 'enabled': True}, {'node_id': 'switch-principale', 'port': 5, 'label': 'CeccaNAS', 'device_id': 'ceccanas', 'enabled': True}, {'node_id': 'switch-principale', 'port': 6, 'label': 'Switch sala', 'device_id': None, 'enabled': True}, {'node_id': 'switch-principale', 'port': 7, 'label': 'FRITZ!Box piano 2', 'device_id': None, 'enabled': True}, {'node_id': 'switch-principale', 'port': 8, 'label': 'Libera', 'device_id': None, 'enabled': False}]}
 
+ALLOWED_PORT_ROLES = {"access", "uplink", "downlink", "free", "ignored", "sensor"}
+
+def normalize_port_role(value: Any) -> str:
+    role = str(value or "access").strip().lower()
+    if role == "unused":
+        role = "free"
+    return role if role in ALLOWED_PORT_ROLES else "access"
 
 def default_port_assignment(
     node_id: str,
@@ -991,7 +941,6 @@ def default_port_assignment(
         "downstream_node_id": None,
         "upstream_node_id": None,
     }
-
 
 def normalize_topology_ports(
     topology: dict[str, Any],
@@ -1027,13 +976,34 @@ def normalize_topology_ports(
             if not str(current.get("label", "")).strip():
                 current["label"] = f"Porta {port}"
                 changed = True
+            role = normalize_port_role(current.get("role"))
+            if current.get("role") != role:
+                current["role"] = role
+                changed = True
+            if role == "sensor":
+                # Porta di destinazione SPAN/mirror: non rappresenta un endpoint LAN.
+                # Viene monitorato soltanto il link fisico; nessun device/nodo viene
+                # associato e gli alert sui contatori restano disattivati.
+                sensor_defaults = {
+                    "enabled": True,
+                    "monitor_link": True,
+                    "expected_up": True,
+                    "alert_errors": False,
+                    "alert_discards": False,
+                    "device_id": None,
+                    "downstream_node_id": None,
+                    "upstream_node_id": None,
+                }
+                for key, value in sensor_defaults.items():
+                    if current.get(key) != value:
+                        current[key] = value
+                        changed = True
             normalized.append(current)
 
     if topology.get("port_assignments", []) != normalized:
         topology["port_assignments"] = normalized
         changed = True
     return topology, changed
-
 
 def normalize_topology_profiles(
     topology: dict[str, Any],
@@ -1090,7 +1060,6 @@ def normalize_topology_profiles(
 
     return topology, changed
 
-
 def network_topology() -> dict[str, Any]:
     current = load_json(FILES["network_topology"], {})
     if not isinstance(current, dict) or not current.get("nodes"):
@@ -1111,7 +1080,6 @@ def network_topology() -> dict[str, Any]:
         save_json(FILES["network_topology"], current)
 
     return current
-
 
 def validate_topology(data: dict[str, Any]) -> None:
     nodes = data.get("nodes", [])
@@ -1255,6 +1223,7 @@ def validate_topology(data: dict[str, Any]) -> None:
         "ignored",
         "uplink",
         "downlink",
+        "sensor",
     }
     for assignment in data.get("port_assignments", []):
         node_id = str(assignment.get("node_id", ""))
@@ -1421,7 +1390,6 @@ def validate_topology(data: dict[str, Any]) -> None:
                 detail="Indirizzo IP richiesto per il monitoraggio SNMP",
             )
 
-
 def save_network_topology(data: dict[str, Any]) -> dict[str, Any]:
     data, _ = normalize_topology_profiles(data)
     data, _ = normalize_topology_ports(data)
@@ -1441,8 +1409,6 @@ def save_network_topology(data: dict[str, Any]) -> dict[str, Any]:
     save_json(FILES["network_topology"], data)
     return data
 
-
-
 def save_authorized(items: dict[str, dict[str, Any]]) -> None:
     save_json(
         FILES["authorized"],
@@ -1451,7 +1417,6 @@ def save_authorized(items: dict[str, dict[str, Any]]) -> None:
             "_comment": "Gestito da Network Sentinel API v5.1",
         },
     )
-
 
 def mode_data() -> dict[str, Any]:
     data = load_json(FILES["mode"], {})
@@ -1462,10 +1427,8 @@ def mode_data() -> dict[str, Any]:
         "changed_at": data.get("changed_at"),
     }
 
-
 def emergency_active() -> bool:
     return mode_data()["mode"] == "emergency"
-
 
 def append_action(
     action: str,
@@ -1509,7 +1472,6 @@ def append_action(
         },
     )
 
-
 def live_wan_status(ip: str) -> bool:
     try:
         result = fritz().call_action(
@@ -1523,7 +1485,6 @@ def live_wan_status(ip: str) -> bool:
             status_code=502,
             detail=f"Verifica accesso Internet non riuscita: {exc}",
         ) from exc
-
 
 def set_wan_access(ip: str, blocked: bool) -> bool:
     try:
@@ -1554,13 +1515,11 @@ def set_wan_access(ip: str, blocked: bool) -> bool:
             detail=f"Modifica accesso Internet non riuscita: {exc}",
         ) from exc
 
-
 def state_for_mac(mac: str) -> dict[str, Any]:
     state = device_states().get(mac)
     if state is None:
         raise HTTPException(status_code=404, detail="Dispositivo non trovato")
     return state
-
 
 def valid_ipv4_from_state(state: dict[str, Any]) -> str:
     ip = str(state.get("ip") or "").strip()
@@ -1571,8 +1530,6 @@ def valid_ipv4_from_state(state: dict[str, Any]) -> str:
         )
     return ip
 
-
-
 def load_json(path: Path, default: Any) -> Any:
     try:
         if not path.exists():
@@ -1581,10 +1538,8 @@ def load_json(path: Path, default: Any) -> Any:
     except Exception:
         return default
 
-
 def normalize_mac(value: Any) -> str:
     return str(value or "").upper().replace("-", ":").strip()
-
 
 def authorized_hosts() -> dict[str, dict[str, Any]]:
     data = load_json(FILES["authorized"], {})
@@ -1596,6 +1551,25 @@ def authorized_hosts() -> dict[str, dict[str, Any]]:
         result[normalize_mac(mac)] = details
     return result
 
+def discovery_decisions() -> dict[str, dict[str, Any]]:
+    raw = load_json(FILES["discovery_decisions"], {"devices": {}})
+    devices = raw.get("devices", {}) if isinstance(raw, dict) else {}
+    result: dict[str, dict[str, Any]] = {}
+    if isinstance(devices, dict):
+        for mac, details in devices.items():
+            normalized = normalize_mac(mac)
+            if normalized and isinstance(details, dict):
+                result[normalized] = details
+    return result
+
+def save_discovery_decisions(items: dict[str, dict[str, Any]]) -> None:
+    save_json(FILES["discovery_decisions"], {"devices": items})
+
+def clear_discovery_decision(mac: str) -> None:
+    items = discovery_decisions()
+    if mac in items:
+        items.pop(mac, None)
+        save_discovery_decisions(items)
 
 def device_states() -> dict[str, dict[str, Any]]:
     data = load_json(FILES["states"], [])
@@ -1610,9 +1584,6 @@ def device_states() -> dict[str, dict[str, Any]]:
             result[mac] = row
     return result
 
-
-
-
 def reachability_states() -> dict[str, dict[str, Any]]:
     data = load_json(FILES["reachability"], {"devices": {}})
     raw = data.get("devices", {}) if isinstance(data, dict) else {}
@@ -1623,7 +1594,6 @@ def reachability_states() -> dict[str, dict[str, Any]]:
         if isinstance(details, dict):
             result[normalize_mac(mac)] = details
     return result
-
 
 def reachability_for(mac: str, state: dict[str, Any]) -> dict[str, Any]:
     item = reachability_states().get(mac)
@@ -1656,49 +1626,25 @@ def conflict_macs() -> set[str]:
                 result.add(mac)
     return result
 
-
 def is_synthetic_mac(mac: str) -> bool:
     return mac.startswith("FA:CE:")
-
-
 
 def bulk_internet_states(
     states: dict[str, dict[str, Any]],
 ) -> dict[str, bool | None]:
+    # SAFE recovery:
+    # il controllo massivo TR-064 non deve bloccare /devices e /summary.
+    # In assenza di una risposta WAN affidabile il dato resta Non verificabile.
     now = monotonic()
-    cached_at = float(INTERNET_STATE_CACHE.get("updated_at", 0.0))
-    cached_values = INTERNET_STATE_CACHE.get("values", {})
-
-    if (
-        now - cached_at <= INTERNET_STATE_CACHE_TTL
-        and isinstance(cached_values, dict)
-    ):
-        return cached_values
-
-    values: dict[str, bool | None] = {}
-    for mac, state in states.items():
-        ip = str(state.get("ip") or "").strip()
-        if not ip or ip in {"none", "unknown"}:
-            values[mac] = None
-            continue
-
-        try:
-            values[mac] = live_wan_status(ip)
-        except HTTPException:
-            values[mac] = None
-
+    values: dict[str, bool | None] = {mac: None for mac in states}
     INTERNET_STATE_CACHE["updated_at"] = now
     INTERNET_STATE_CACHE["values"] = values
     return values
-
-
-
 
 def load_fcm_tokens() -> dict[str, dict[str, Any]]:
     data = load_json(FILES["fcm_tokens"], {"tokens": {}})
     tokens = data.get("tokens", {}) if isinstance(data, dict) else {}
     return tokens if isinstance(tokens, dict) else {}
-
 
 def save_fcm_token(
     token: str,
@@ -1730,8 +1676,6 @@ def save_fcm_token(
     save_json(FILES["fcm_tokens"], {"tokens": tokens})
     return current
 
-
-
 def state_notification_policies() -> dict[str, dict[str, Any]]:
     data = load_json(FILES["state_notifications"], {"devices": {}})
     devices = data.get("devices", {}) if isinstance(data, dict) else {}
@@ -1756,10 +1700,8 @@ def state_notification_policies() -> dict[str, dict[str, Any]]:
         }
     return result
 
-
 def state_notification_preferences() -> dict[str, bool]:
     return {mac: bool(item.get("enabled", True)) for mac, item in state_notification_policies().items()}
-
 
 def save_state_notification_preference(mac: str, enabled: bool, impact: str | None = None) -> None:
     data = load_json(FILES["state_notifications"], {"devices": {}})
@@ -1782,7 +1724,6 @@ def save_state_notification_preference(mac: str, enabled: bool, impact: str | No
     current["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
     devices[mac] = current
     save_json(FILES["state_notifications"], {"devices": devices})
-
 
 def device_attachment(mac: str, topology: dict[str, Any] | None = None) -> dict[str, Any]:
     wanted = normalize_mac(mac)
@@ -1850,7 +1791,6 @@ def device_attachment(mac: str, topology: dict[str, Any] | None = None) -> dict[
                 "parent_port": None,
             }
     return {"attachment_type": "none", "parent_node_id": None, "parent_node_name": None, "parent_port": None}
-
 
 def apply_device_attachment(topology: dict[str, Any], mac: str, attachment_type: str, parent_node_id: str | None, parent_port: int | None) -> dict[str, Any]:
     wanted = normalize_mac(mac)
@@ -1920,19 +1860,33 @@ def apply_device_attachment(topology: dict[str, Any], mac: str, attachment_type:
 
     return topology
 
-
-
 def merged_devices() -> list[dict[str, Any]]:
     auth = authorized_hosts()
     states = device_states()
+    pending_raw = load_json(FILES["pending"], [])
+    pending_map: dict[str, dict[str, Any]] = {}
+    if isinstance(pending_raw, list):
+        for row in pending_raw:
+            if not isinstance(row, dict):
+                continue
+            pending_mac = normalize_mac(row.get("mac"))
+            if pending_mac:
+                pending_map[pending_mac] = row
     conflicts = conflict_macs()
     wol_data = load_json(FILES["wol"], {"devices": {}})
     wol = wol_data.get("devices", {}) if isinstance(wol_data, dict) else {}
-    all_macs = set(auth) | set(states)
+    # I pending devono essere una superficie API/UI di prima classe: la loro
+    # presenza nel FRITZ collector non implica una collocazione topologica.
+    all_macs = set(auth) | set(states) | set(pending_map)
     internet_states = bulk_internet_states(states)
     notification_preferences = state_notification_preferences()
     notification_policies = state_notification_policies()
     topology = network_topology()
+    decisions = discovery_decisions()
+    # V2 Alpha3: una decisione IGNORED e' uno stato persistente di onboarding.
+    # Deve restare consultabile anche se il record non e' piu' presente nel
+    # pending corrente o nello stato FRITZ. Nessuna topologia viene dedotta.
+    all_macs |= set(decisions)
     sentinel_host_node = next(
         (
             node for node in topology.get("nodes", [])
@@ -1957,7 +1911,8 @@ def merged_devices() -> list[dict[str, Any]]:
 
     result = []
     for mac in all_macs:
-        state = states.get(mac, {})
+        state = dict(pending_map.get(mac, {}))
+        state.update(states.get(mac, {}))
         ip = str(state.get("ip") or "").strip()
         duplicate_registered_ip = (
             mac not in auth
@@ -1968,7 +1923,7 @@ def merged_devices() -> list[dict[str, Any]]:
         # I record sintetici, i conflitti già storicizzati e i duplicati IP
         # correnti restano consultabili negli endpoint evento, ma non entrano
         # nell'inventario principale dell'app.
-        if is_synthetic_mac(mac) or mac in conflicts or duplicate_registered_ip:
+        if is_synthetic_mac(mac) or duplicate_registered_ip:
             continue
 
         auth_item = auth.get(mac, {})
@@ -1992,6 +1947,11 @@ def merged_devices() -> list[dict[str, Any]]:
             "discordant": bool(verified.get("discordant", False)),
             "last_reachability_check": verified.get("checked_at"),
             "registered": mac in auth,
+            "discovery_status": (
+                "registered" if mac in auth else
+                "ignored" if str(decisions.get(mac, {}).get("decision", "")).lower() == "ignored" else
+                "pending"
+            ),
             "system_role": "sentinel_host" if mac == sentinel_host_mac else None,
             "is_sentinel_host": mac == sentinel_host_mac,
             "internet_manageable": bool(
@@ -2017,13 +1977,12 @@ def merged_devices() -> list[dict[str, Any]]:
 
     return sorted(result, key=lambda item: str(item["name"]).lower())
 
-
 @app.get("/health")
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "sentinel-api",
-        "version": "6.27-alpha1",
+        "version": "7.0-alpha3",
         "mode": "controlled-write",
     }
 
@@ -2067,7 +2026,6 @@ def _core_topology_summary() -> dict[str, Any]:
         "unassigned_devices": len(uncovered),
         "incomplete_links": len(incomplete_links),
     }
-
 
 @app.get("/api/v1/core-readiness", dependencies=[Depends(require_api_key)])
 def core_readiness() -> dict[str, Any]:
@@ -2143,7 +2101,7 @@ def core_readiness() -> dict[str, Any]:
         "freeze_candidate": freeze_candidate,
         "operational_state": operational_state,
         "versions": {
-            "api": "6.27-alpha1",
+            "api": "7.0-alpha3",
             "event_monitor": event_monitor_version,
             "collector": collector_version,
             "collector_note": None if collector_version else "version_not_exposed_by_authoritative_source",
@@ -2177,14 +2135,16 @@ def core_readiness() -> dict[str, Any]:
         },
     }
 
-
-
 @app.get("/api/v1/summary", dependencies=[Depends(require_api_key)])
 def summary() -> dict[str, Any]:
     devices = merged_devices()
     ordinary_devices = [
         item for item in devices
         if item.get("is_sentinel_host") is not True
+    ]
+    operational_devices = [
+        item for item in ordinary_devices
+        if item.get("registered") is True
     ]
     pending = load_json(FILES["pending"], [])
     mode = load_json(FILES["mode"], {"mode": "normal"})
@@ -2198,13 +2158,20 @@ def summary() -> dict[str, Any]:
         "system_mode": mode.get("mode", "normal") if isinstance(mode, dict) else "normal",
         "quiet_mode": quiet_mode(),
         "devices_total": len(ordinary_devices),
-        "devices_online": sum(1 for item in ordinary_devices if item["online"]),
-        "devices_offline": sum(1 for item in ordinary_devices if item["final_status"] == "OFFLINE"),
-        "devices_power_saving": sum(1 for item in ordinary_devices if item["final_status"] == "POWER_SAVING"),
-        "devices_discordant": sum(1 for item in ordinary_devices if item["discordant"]),
-        "devices_unreachable": sum(1 for item in ordinary_devices if item["final_status"] == "UNREACHABLE"),
+        "devices_online": sum(1 for item in operational_devices if item["online"]),
+        "devices_offline": sum(1 for item in operational_devices if item["final_status"] == "OFFLINE"),
+        "devices_power_saving": sum(1 for item in operational_devices if item["final_status"] == "POWER_SAVING"),
+        "devices_discordant": sum(1 for item in operational_devices if item["discordant"]),
+        "devices_unreachable": sum(1 for item in operational_devices if item["final_status"] == "UNREACHABLE"),
         "devices_registered": sum(1 for item in ordinary_devices if item["registered"]),
-        "devices_unknown": len(pending) if isinstance(pending, list) else 0,
+        "devices_unknown": sum(
+            1 for item in ordinary_devices
+            if item.get("discovery_status") == "pending"
+        ),
+        "devices_ignored": sum(
+            1 for item in ordinary_devices
+            if item.get("discovery_status") == "ignored"
+        ),
         "ip_conflicts_tracked": conflict_count,
         "links": {
             "grafana": GRAFANA_URL,
@@ -2212,14 +2179,12 @@ def summary() -> dict[str, Any]:
         },
     }
 
-
 @app.get(
     "/api/v1/notification-settings",
     dependencies=[Depends(require_api_key)],
 )
 def get_notification_settings() -> dict[str, Any]:
     return notification_settings()
-
 
 @app.post(
     "/api/v1/notification-settings",
@@ -2238,14 +2203,12 @@ def update_notification_settings(
     )
     return saved
 
-
 @app.get(
     "/api/v1/quiet-mode",
     dependencies=[Depends(require_api_key)],
 )
 def get_quiet_mode() -> dict[str, Any]:
     return quiet_mode()
-
 
 @app.post(
     "/api/v1/quiet-mode",
@@ -2265,7 +2228,6 @@ def update_quiet_mode(request: QuietModeRequest) -> dict[str, Any]:
             },
         )
     return saved
-
 
 SUPPORTED_SNMP_PROFILES = [
     {
@@ -2305,7 +2267,6 @@ SUPPORTED_SNMP_PROFILES = [
     },
 ]
 
-
 @app.get(
     "/api/v1/network-topology/snmp-profiles",
     dependencies=[Depends(require_api_key)],
@@ -2313,14 +2274,12 @@ SUPPORTED_SNMP_PROFILES = [
 def get_snmp_profiles() -> list[dict[str, Any]]:
     return SUPPORTED_SNMP_PROFILES
 
-
 @app.get(
     "/api/v1/network-topology",
     dependencies=[Depends(require_api_key)],
 )
 def get_network_topology() -> dict[str, Any]:
     return network_topology()
-
 
 @app.put(
     "/api/v1/network-topology",
@@ -2339,7 +2298,6 @@ def update_network_topology(
         },
     )
     return saved
-
 
 @app.patch(
     "/api/v1/network-topology/nodes/{node_id}/ports/{port}",
@@ -2381,9 +2339,30 @@ def update_topology_port(
     previous_device = normalize_mac(current.get("device_id"))
     requested = request.model_dump()
     passive_device_ids = requested.pop("passive_device_ids", None)
+    requested_role = normalize_port_role(requested.get("role"))
+    requested["role"] = requested_role
     requested_device = normalize_mac(requested.get("device_id"))
     requested_downstream = str(requested.get("downstream_node_id") or "").strip()
     requested_upstream = str(requested.get("upstream_node_id") or "").strip()
+
+    if requested_role == "sensor":
+        # Una porta sensor e' una destinazione SPAN/mirror, non un device
+        # raggiungibile. Non deve acquisire automaticamente MAC o relazioni
+        # strutturali osservate nel traffico duplicato.
+        requested.update({
+            "enabled": True,
+            "monitor_link": True,
+            "expected_up": True,
+            "alert_errors": False,
+            "alert_discards": False,
+            "device_id": None,
+            "downstream_node_id": None,
+            "upstream_node_id": None,
+        })
+        requested_device = ""
+        requested_downstream = ""
+        requested_upstream = ""
+        passive_device_ids = []
 
     if sum(bool(value) for value in (requested_device, requested_downstream, requested_upstream)) > 1:
         raise HTTPException(status_code=400, detail="Una porta può avere una sola relazione strutturale")
@@ -2560,7 +2539,6 @@ def update_topology_port(
         if item["node_id"] == node_id and item["port"] == port
     )
 
-
 @app.get(
     "/api/v1/network-topology/history",
     dependencies=[Depends(require_api_key)],
@@ -2568,7 +2546,6 @@ def update_topology_port(
 def get_network_topology_history() -> list[dict[str, Any]]:
     history = load_json(FILES["network_topology_history"], [])
     return history if isinstance(history, list) else []
-
 
 @app.post(
     "/api/v1/network-topology/rollback/{version}",
@@ -2590,7 +2567,6 @@ def rollback_network_topology(version: int) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Versione non trovata")
 
     return save_network_topology(selected)
-
 
 @app.get(
     "/api/v1/kuma/status",
@@ -2615,7 +2591,6 @@ def get_kuma_status() -> dict[str, Any]:
 
     data["available"] = not bool(data.get("error"))
     return data
-
 
 @app.get(
     "/api/v1/kuma/device-services",
@@ -2662,15 +2637,12 @@ def get_kuma_device_services(
         "services": matching,
     }
 
-
 def kuma_bindings() -> dict[str, dict[str, Any]]:
     data = load_json(FILES["kuma_bindings"], {})
     return data if isinstance(data, dict) else {}
 
-
 def save_kuma_bindings(data: dict[str, dict[str, Any]]) -> None:
     save_json(FILES["kuma_bindings"], data)
-
 
 def service_monitors_for_ip(ip: str) -> list[dict[str, Any]]:
     data = load_json(FILES["kuma_status"], {})
@@ -2687,7 +2659,6 @@ def service_monitors_for_ip(ip: str) -> list[dict[str, Any]]:
             continue
         result.append(dict(monitor))
     return result
-
 
 def reconcile_device_services(
     mac: str,
@@ -2735,7 +2706,6 @@ def reconcile_device_services(
     save_kuma_policies(policies)
     return monitors
 
-
 def remove_bound_services(
     mac: str,
     ip: str,
@@ -2773,7 +2743,6 @@ def remove_bound_services(
     save_kuma_policies(policies)
     return deleted
 
-
 DEVICE_CATEGORIES = {
     "camera": "Telecamera",
     "network": "Infrastruttura di rete",
@@ -2785,15 +2754,12 @@ DEVICE_CATEGORIES = {
     "other": "Altro",
 }
 
-
 def kuma_policies() -> dict[str, dict[str, Any]]:
     data = load_json(FILES["kuma_policies"], {})
     return data if isinstance(data, dict) else {}
 
-
 def save_kuma_policies(data: dict[str, dict[str, Any]]) -> None:
     save_json(FILES["kuma_policies"], data)
-
 
 def bridge_request(path: str, payload: dict[str, Any]) -> dict[str, Any]:
     request = urllib.request.Request(
@@ -2819,14 +2785,12 @@ def bridge_request(path: str, payload: dict[str, Any]) -> dict[str, Any]:
     except Exception as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
 
-
 @app.get(
     "/api/v1/device-categories",
     dependencies=[Depends(require_api_key)],
 )
 def get_device_categories() -> dict[str, str]:
     return DEVICE_CATEGORIES
-
 
 @app.put(
     "/api/v1/devices/{mac}/category",
@@ -2864,7 +2828,6 @@ def set_device_category(
         "category_label": DEVICE_CATEGORIES[request.category],
     }
 
-
 @app.put(
     "/api/v1/kuma/monitors/{monitor_id}",
     dependencies=[Depends(require_api_key)],
@@ -2900,7 +2863,6 @@ def control_kuma_monitor(
     )
     return result
 
-
 def registered_device_ips() -> set[str]:
     result: set[str] = set()
     for device in merged_devices():
@@ -2910,7 +2872,6 @@ def registered_device_ips() -> set[str]:
         if ip:
             result.add(ip)
     return result
-
 
 @app.get(
     "/api/v1/kuma/finalize-preview",
@@ -2927,7 +2888,6 @@ def kuma_finalize_preview() -> dict[str, Any]:
     except Exception as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
 
-
 @app.put(
     "/api/v1/kuma/finalize",
     dependencies=[Depends(require_api_key)],
@@ -2939,7 +2899,6 @@ def kuma_finalize() -> dict[str, Any]:
         details=result,
     )
     return result
-
 
 @app.put(
     "/api/v1/devices/{mac}/service-controls",
@@ -3020,7 +2979,6 @@ def update_device_service_controls(
     )
     return result
 
-
 @app.get(
     "/api/v1/kuma/general-services",
     dependencies=[Depends(require_api_key)],
@@ -3065,11 +3023,9 @@ def get_kuma_general_services() -> dict[str, Any]:
         "services": services,
     }
 
-
 @app.get("/api/v1/devices", dependencies=[Depends(require_api_key)])
 def devices() -> list[dict[str, Any]]:
     return merged_devices()
-
 
 @app.get("/api/v1/devices/{mac}", dependencies=[Depends(require_api_key)])
 def device(mac: str) -> dict[str, Any]:
@@ -3094,11 +3050,9 @@ def device(mac: str) -> dict[str, Any]:
 
     raise HTTPException(status_code=404, detail="Dispositivo non trovato")
 
-
 @app.get("/api/v1/events/ip-conflicts", dependencies=[Depends(require_api_key)])
 def ip_conflicts() -> dict[str, Any]:
     return load_json(FILES["conflicts"], {"conflicts": {}})
-
 
 @app.get("/api/v1/events/synthetic-records", dependencies=[Depends(require_api_key)])
 def synthetic_records() -> list[dict[str, Any]]:
@@ -3121,7 +3075,6 @@ def synthetic_records() -> list[dict[str, Any]]:
         })
     return result
 
-
 @app.get("/api/v1/devices/{mac}/reachability", dependencies=[Depends(require_api_key)])
 def device_reachability(mac: str) -> dict[str, Any]:
     wanted = normalize_mac(mac)
@@ -3140,7 +3093,6 @@ def device_reachability(mac: str) -> dict[str, Any]:
         "fritz_active": fritz_active,
         "discordant": reachable != fritz_active,
     }
-
 
 @app.post("/api/v1/devices/{mac}/wake", dependencies=[Depends(require_api_key)])
 def wake_device(mac: str) -> dict[str, Any]:
@@ -3189,10 +3141,6 @@ def wake_device(mac: str) -> dict[str, Any]:
         "fritz_result": result,
     }
 
-
-
-
-
 @app.post("/api/v1/devices/{mac}/register", dependencies=[Depends(require_api_key)])
 def register_device(
     mac: str,
@@ -3218,6 +3166,7 @@ def register_device(
             or datetime.now().astimezone().isoformat(timespec="seconds"),
         }
         save_authorized(items)
+        clear_discovery_decision(wanted)
         save_state_notification_preference(wanted, True)
         append_action(
             "register_device",
@@ -3241,6 +3190,60 @@ def register_device(
         "service_monitors": service_monitors,
     }
 
+@app.post("/api/v1/devices/{mac}/ignore", dependencies=[Depends(require_api_key)])
+def ignore_discovered_device(mac: str) -> dict[str, Any]:
+    wanted = normalize_mac(mac)
+    state = state_for_mac(wanted)
+    if wanted in authorized_hosts():
+        raise HTTPException(status_code=409, detail="Il dispositivo è già registrato")
+
+    with WRITE_LOCK:
+        decisions = discovery_decisions()
+        decisions[wanted] = {
+            "decision": "ignored",
+            "decided_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        }
+        save_discovery_decisions(decisions)
+        append_action(
+            "ignore_discovered_device",
+            mac=wanted,
+            ip=str(state.get("ip") or ""),
+            details={"decision": "ignored"},
+        )
+
+    return {"status": "ignored", "mac": wanted}
+
+@app.post(
+    "/api/v1/devices/{mac}/restore-pending",
+    dependencies=[Depends(require_api_key)],
+)
+def restore_discovered_device_to_pending(mac: str) -> dict[str, Any]:
+    wanted = normalize_mac(mac)
+    if wanted in authorized_hosts():
+        raise HTTPException(
+            status_code=409,
+            detail="Il dispositivo e' gia' registrato",
+        )
+
+    with WRITE_LOCK:
+        decisions = discovery_decisions()
+        current = decisions.get(wanted, {})
+        if str(current.get("decision", "")).lower() != "ignored":
+            raise HTTPException(
+                status_code=409,
+                detail="Il dispositivo non risulta ignorato",
+            )
+        decisions.pop(wanted, None)
+        save_discovery_decisions(decisions)
+        state = device_states().get(wanted, {})
+        append_action(
+            "restore_discovered_device_to_pending",
+            mac=wanted,
+            ip=str(state.get("ip") or ""),
+            details={"decision": "pending"},
+        )
+
+    return {"status": "pending", "mac": wanted}
 
 @app.post("/api/v1/devices/{mac}/rename", dependencies=[Depends(require_api_key)])
 def rename_device(mac: str, request: NicknameRequest) -> dict[str, Any]:
@@ -3276,7 +3279,6 @@ def rename_device(mac: str, request: NicknameRequest) -> dict[str, Any]:
         "nickname": nickname,
     }
 
-
 @app.get(
     "/api/v1/devices/{mac}/removal-preview",
     dependencies=[Depends(require_api_key)],
@@ -3302,7 +3304,6 @@ def device_removal_preview(mac: str) -> dict[str, Any]:
         "services": services,
         "service_count": len(services),
     }
-
 
 @app.post("/api/v1/devices/{mac}/remove", dependencies=[Depends(require_api_key)])
 def remove_device(
@@ -3338,6 +3339,7 @@ def remove_device(
 
         items.pop(wanted, None)
         save_authorized(items)
+        clear_discovery_decision(wanted)
 
         notification_data = load_json(
             FILES["state_notifications"],
@@ -3409,7 +3411,6 @@ def remove_device(
         "deleted_service_monitors": deleted_services,
     }
 
-
 @app.post(
     "/api/v1/push/register",
     dependencies=[Depends(require_api_key)],
@@ -3436,7 +3437,6 @@ def register_push_device(request: FcmTokenRequest) -> dict[str, Any]:
         "updated_at": saved["updated_at"],
     }
 
-
 @app.get(
     "/api/v1/push/status",
     dependencies=[Depends(require_api_key)],
@@ -3454,7 +3454,6 @@ def push_status() -> dict[str, Any]:
         "firebase_sender_configured": False,
         "phase": "token_registration",
     }
-
 
 @app.get(
     "/api/v1/devices/{mac}/notifications",
@@ -3478,7 +3477,6 @@ def device_state_notification_status(mac: str) -> dict[str, Any]:
         "channel": "centralized",
         "source": "ping_reachability",
     }
-
 
 @app.post(
     "/api/v1/devices/{mac}/notifications",
@@ -3514,7 +3512,6 @@ def change_device_state_notifications(
         "channel": "centralized",
         "source": "ping_reachability",
     }
-
 
 @app.put(
     "/api/v1/devices/{mac}/monitoring-profile",
@@ -3562,7 +3559,6 @@ def update_device_monitoring_profile(mac: str, request: DeviceMonitoringProfileR
         **device_attachment(wanted, saved_topology),
     }
 
-
 @app.get("/api/v1/devices/{mac}/internet", dependencies=[Depends(require_api_key)])
 def internet_status(mac: str) -> dict[str, Any]:
     wanted = normalize_mac(mac)
@@ -3575,7 +3571,6 @@ def internet_status(mac: str) -> dict[str, Any]:
         "blocked": blocked,
         "access": "blocked" if blocked else "allowed",
     }
-
 
 @app.post("/api/v1/devices/{mac}/internet", dependencies=[Depends(require_api_key)])
 def change_internet_access(
@@ -3611,7 +3606,6 @@ def change_internet_access(
         "blocked": blocked_now,
         "verified": verified,
     }
-
 
 @app.post("/api/v1/system-mode/emergency", dependencies=[Depends(require_api_key)])
 def enable_emergency_mode() -> dict[str, Any]:
@@ -3675,7 +3669,6 @@ def enable_emergency_mode() -> dict[str, Any]:
         "devices_checked": len(snapshot),
         "errors": errors,
     }
-
 
 @app.post("/api/v1/system-mode/normal", dependencies=[Depends(require_api_key)])
 def restore_normal_mode(request: NormalModeRequest) -> dict[str, Any]:
@@ -3747,7 +3740,6 @@ def restore_normal_mode(request: NormalModeRequest) -> dict[str, Any]:
         "errors": errors,
     }
 
-
 def _topology_path_to_node(node_id: str, topology: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Percorso descrittivo dalla radice Sentinel a un nodo, senza deduzioni per nome."""
     topology = topology or network_topology()
@@ -3809,7 +3801,6 @@ def _topology_path_to_node(node_id: str, topology: dict[str, Any] | None = None)
             "node_type": str(node.get("type") or ""),
         })
     return result
-
 
 def _event_topology_path(event: dict[str, Any]) -> list[dict[str, Any]]:
     """Espone solo percorsi strutturali verificabili dalla topologia canonica."""
@@ -3891,7 +3882,6 @@ def _event_topology_path(event: dict[str, Any]) -> list[dict[str, Any]]:
 
     return []
 
-
 def _enrich_incident_context_paths(context: dict[str, Any]) -> dict[str, Any]:
     cause = context.get("cause")
     if isinstance(cause, dict):
@@ -3906,7 +3896,6 @@ def _enrich_incident_context_paths(context: dict[str, Any]) -> dict[str, Any]:
                 consequence["topology_path"] = _event_topology_path(consequence)
     return context
 
-
 @app.get("/api/v1/actions", dependencies=[Depends(require_api_key)])
 def recent_actions(
     limit: int = Query(default=20, ge=1, le=100),
@@ -3916,8 +3905,6 @@ def recent_actions(
     if not isinstance(rows, list):
         rows = []
     return {"actions": list(reversed(rows[-limit:]))}
-
-
 
 @app.get(
     "/api/v1/event-log",
@@ -3952,7 +3939,6 @@ def event_log(
         since=since,
     )
 
-
 @app.get(
     "/api/v1/event-log/summary",
     dependencies=[Depends(require_api_key)],
@@ -3971,7 +3957,6 @@ def event_log_summary(
         **EVENT_STORE.summary(since=since),
     }
 
-
 @app.get(
     "/api/v1/event-log/unread-summary",
     dependencies=[Depends(require_api_key)],
@@ -3987,7 +3972,6 @@ def event_log_unread_summary(
         ).isoformat(timespec="seconds")
     return EVENT_STORE.unread_summary(reader_id=reader_id, since=since)
 
-
 @app.get(
     "/api/v1/event-log/attention-summary",
     dependencies=[Depends(require_api_key)],
@@ -3997,7 +3981,6 @@ def event_log_attention_summary(
 ) -> dict[str, Any]:
     """Riepilogo UI: non letti + critical ancora aperti."""
     return EVENT_STORE.attention_summary(reader_id=reader_id)
-
 
 @app.post(
     "/api/v1/event-log/{event_id}/read",
@@ -4012,7 +3995,6 @@ def event_log_mark_read(event_id: int, request: EventReadRequest) -> dict[str, A
         "reader_id": request.reader_id,
     }
 
-
 @app.post(
     "/api/v1/event-log/read-all",
     dependencies=[Depends(require_api_key)],
@@ -4024,7 +4006,6 @@ def event_log_mark_all_read(request: EventReadRequest) -> dict[str, Any]:
         "reader_id": request.reader_id,
         "up_to_event_id": up_to_event_id,
     }
-
 
 @app.post(
     "/api/v1/event-log/{event_id}/acknowledge",
@@ -4065,7 +4046,6 @@ def event_log_acknowledge(
         "severity": event.get("severity"),
     }
 
-
 @app.get(
     "/api/v1/event-log/{event_id}/incident-context",
     dependencies=[Depends(require_api_key)],
@@ -4079,7 +4059,6 @@ def event_log_incident_context(
     if context is None:
         raise HTTPException(status_code=404, detail="Evento non trovato")
     return _enrich_incident_context_paths(context)
-
 
 @app.get(
     "/api/v1/event-log/{event_id}",
@@ -4096,7 +4075,6 @@ def event_log_item(
             detail="Evento non trovato",
         )
     return event
-
 
 @app.get("/api/v1/metrics/qnap", dependencies=[Depends(require_api_key)])
 def qnap_metrics(range: str = "6h") -> dict[str, Any]:
@@ -4160,8 +4138,6 @@ def qnap_metrics(range: str = "6h") -> dict[str, Any]:
         "window": window,
         "points": points,
     }
-
-
 
 @app.get("/api/v1/metrics/network", dependencies=[Depends(require_api_key)])
 def network_metrics(range: str = "6h") -> dict[str, Any]:
@@ -4303,8 +4279,6 @@ def network_metrics(range: str = "6h") -> dict[str, Any]:
         },
     }
 
-
-
 @app.get(
     "/api/v1/metrics/network/ports/{node_id}/{port_number}",
     dependencies=[Depends(require_api_key)],
@@ -4365,7 +4339,6 @@ def network_port_metrics(
         "discards": discards.get(port_id, 0.0),
         "points": points,
     }
-
 
 @app.get("/api/v1/metrics/fritz-network", dependencies=[Depends(require_api_key)])
 def fritz_network_metrics(range: str = "6h") -> dict[str, Any]:
@@ -4557,13 +4530,71 @@ def fritz_network_metrics(range: str = "6h") -> dict[str, Any]:
         "wlans": wlans,
     }
 
+def security_sensor_snapshot() -> dict[str, Any]:
+    data = load_json(FILES["security_sensor"], {})
+    if not isinstance(data, dict):
+        return {}
+    return data
 
+def security_device_from_snapshot(mac: str) -> dict[str, Any] | None:
+    wanted = normalize_mac(mac)
+    snapshot = security_sensor_snapshot()
+    devices = snapshot.get("devices", []) if isinstance(snapshot, dict) else []
+    if not isinstance(devices, list):
+        return None
+    for item in devices:
+        if isinstance(item, dict) and normalize_mac(item.get("mac")) == wanted:
+            return item
+    return None
+
+@app.get("/api/v1/security/summary", dependencies=[Depends(require_api_key)])
+def security_summary() -> dict[str, Any]:
+    snapshot = security_sensor_snapshot()
+    if not snapshot:
+        return {
+            "available": False,
+            "status": "not_available",
+            "message": "Security Sensor non ha ancora prodotto telemetria.",
+        }
+    return {"available": True, **snapshot}
+
+@app.get("/api/v1/security/devices", dependencies=[Depends(require_api_key)])
+def security_devices() -> dict[str, Any]:
+    snapshot = security_sensor_snapshot()
+    devices = snapshot.get("devices", []) if isinstance(snapshot, dict) else []
+    return {
+        "available": bool(snapshot),
+        "generated_at": snapshot.get("generated_at") if isinstance(snapshot, dict) else None,
+        "window_hours": snapshot.get("window_hours") if isinstance(snapshot, dict) else None,
+        "devices": devices if isinstance(devices, list) else [],
+    }
+
+@app.get("/api/v1/security/devices/{mac}", dependencies=[Depends(require_api_key)])
+def security_device(mac: str) -> dict[str, Any]:
+    wanted = normalize_mac(mac)
+    item = security_device_from_snapshot(wanted)
+    if item is None:
+        snapshot = security_sensor_snapshot()
+        return {
+            "available": bool(snapshot),
+            "observed": False,
+            "mac": wanted,
+            "generated_at": snapshot.get("generated_at") if isinstance(snapshot, dict) else None,
+            "window_hours": snapshot.get("window_hours") if isinstance(snapshot, dict) else None,
+        }
+    snapshot = security_sensor_snapshot()
+    return {
+        "available": True,
+        "observed": True,
+        "generated_at": snapshot.get("generated_at"),
+        "window_hours": snapshot.get("window_hours"),
+        "coverage": snapshot.get("coverage"),
+        "device": item,
+    }
 
 @app.get("/api/v1/system-mode", dependencies=[Depends(require_api_key)])
 def system_mode() -> dict[str, Any]:
     return load_json(FILES["mode"], {"mode": "normal", "changed_at": None})
-
-
 
 def maintenance_request(
     path: str,
@@ -4609,16 +4640,13 @@ def maintenance_request(
             detail=f"Servizio maintenance non raggiungibile: {exc}",
         ) from exc
 
-
 @app.get("/api/v1/backups", dependencies=[Depends(require_api_key)])
 def maintenance_backups(limit: int = Query(default=20, ge=1, le=100)) -> Any:
     return maintenance_request(f"/api/v1/backups?limit={limit}")
 
-
 @app.get("/api/v1/backups/status", dependencies=[Depends(require_api_key)])
 def maintenance_backup_status() -> Any:
     return maintenance_request("/api/v1/backups/status")
-
 
 @app.post(
     "/api/v1/backups",
@@ -4627,7 +4655,6 @@ def maintenance_backup_status() -> Any:
 )
 def maintenance_create_backup() -> Any:
     return maintenance_request("/api/v1/backups", method="POST")
-
 
 @app.get(
     "/api/v1/backups/{backup_id}",
@@ -4645,7 +4672,6 @@ def maintenance_backup_detail(backup_id: str) -> Any:
 def admin_credentials() -> Any:
     return maintenance_request("/api/v1/credentials")
 
-
 @app.post(
     "/api/v1/admin/credentials/{credential_key}/reveal",
     dependencies=[Depends(require_api_key), Depends(require_admin_key)],
@@ -4653,7 +4679,6 @@ def admin_credentials() -> Any:
 def admin_reveal_credential(credential_key: str) -> Any:
     safe_key = urllib.parse.quote(credential_key, safe="")
     return maintenance_request(f"/api/v1/credentials/{safe_key}/reveal", method="POST")
-
 
 @app.put(
     "/api/v1/admin/credentials/{credential_key}",

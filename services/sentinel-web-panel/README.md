@@ -1,5 +1,7 @@
 # Network Sentinel H24 — Web Panel v0.11.1-alpha1
 
+Questa e' una nota storica della release v0.11.1. Il runtime V2 rilevato a dicembre usa Web Panel v0.19.0-alpha1; sorgenti e limiti della baseline corrente sono documentati in [PRODUCTION_BASELINE](../../docs/PRODUCTION_BASELINE.md). Non usare il titolo di questa nota come versione del codice corrente.
+
 Release incrementale sul core frozen.
 
 Novità principali:

@@ -26,6 +26,15 @@ class EventStore:
         finally:
             c.close()
 
+    @contextmanager
+    def readonly_conn(self):
+        c = sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+        c.row_factory = sqlite3.Row
+        try:
+            yield c
+        finally:
+            c.close()
+
     def _init(self):
         with self.conn() as c:
             c.executescript('''
@@ -99,6 +108,81 @@ class EventStore:
         with self.conn() as c:
             c.execute("UPDATE events SET lifecycle_status='resolved', ended_at=?, duration_seconds=? WHERE id=?",
                       (ended_at, duration_seconds, event_id))
+
+    def open_events(self, entity_type, entity_id, event_type):
+        """Return matching open incidents, oldest first; correlation is not identity."""
+        with self.readonly_conn() as c:
+            rows = c.execute(
+                """SELECT id, started_at, notification_policy, details_json
+                   FROM events
+                   WHERE entity_type=? AND entity_id=? AND event_type=?
+                     AND lifecycle_status='open'
+                   ORDER BY id""",
+                (entity_type, entity_id, event_type),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def resolve_open_events(self, entity_type, entity_id, event_type, observed_at, continuous_event_id=None):
+        """Resolve matching incidents; only a continuously observed one gets recovery timing."""
+        with self.conn() as c:
+            rows = c.execute(
+                """SELECT id, started_at, notification_policy, details_json
+                   FROM events
+                   WHERE entity_type=? AND entity_id=? AND event_type=?
+                     AND lifecycle_status='open'
+                   ORDER BY id""",
+                (entity_type, entity_id, event_type),
+            ).fetchall()
+            incidents = [dict(row) for row in rows]
+            for incident in incidents:
+                duration = None
+                is_continuous = incident["id"] == continuous_event_id
+                ended_at = observed_at if is_continuous else None
+                if is_continuous and incident.get("started_at"):
+                    try:
+                        duration = int((datetime.fromisoformat(observed_at) - datetime.fromisoformat(incident["started_at"])).total_seconds())
+                    except (TypeError, ValueError):
+                        pass
+                if not is_continuous:
+                    try:
+                        details = json.loads(incident.get("details_json") or "{}")
+                        if not isinstance(details, dict):
+                            details = {}
+                    except (TypeError, ValueError):
+                        details = {}
+                    details["historical_reconciliation"] = {
+                        "reason": "recovery_not_continuously_observed"
+                    }
+                    c.execute(
+                        """UPDATE events
+                           SET lifecycle_status='resolved', ended_at=NULL,
+                               duration_seconds=NULL, details_json=?
+                           WHERE id=? AND lifecycle_status='open'""",
+                        (json.dumps(details, ensure_ascii=False), incident["id"]),
+                    )
+                    incident["historical_reconciliation"] = True
+                    incident["duration_seconds"] = None
+                    continue
+                c.execute(
+                    "UPDATE events SET lifecycle_status='resolved', ended_at=?, duration_seconds=? WHERE id=? AND lifecycle_status='open'",
+                    (ended_at, duration, incident["id"]),
+                )
+                incident["duration_seconds"] = duration
+            return incidents
+
+    def update_notification_result(self, event_id, channels_requested, telegram_status, telegram_error, fcm_status, fcm_error):
+        with self.conn() as c:
+            c.execute(
+                "UPDATE events SET channels_requested_json=?, telegram_status=?, telegram_error=?, fcm_status=?, fcm_error=? WHERE id=?",
+                (
+                    json.dumps(channels_requested or []),
+                    telegram_status or "not_requested",
+                    telegram_error,
+                    fcm_status or "not_requested",
+                    fcm_error,
+                    event_id,
+                ),
+            )
 
     def update_open_event_policy(self, event_id, severity, notification_policy, details=None):
         with self.conn() as c:

@@ -15,10 +15,13 @@ KUMA_STATUS_FILE = DATA_DIR / "kuma_status.json"
 KUMA_POLICIES_FILE = DATA_DIR / "kuma_service_policies.json"
 KUMA_BINDINGS_FILE = DATA_DIR / "kuma_device_bindings.json"
 MONITORING_STATUS_FILE = DATA_DIR / "monitoring_status.json"
-EVENT_MONITOR_VERSION = "1.18.0"
+EVENT_MONITOR_VERSION = "2.0.0-alpha3"
 REACHABILITY_FILE = DATA_DIR / "reachability.json"
 AUTHORIZED_FILE = DATA_DIR / "authorized_hosts.json"
 STATE_NOTIFICATIONS_FILE = DATA_DIR / "state_notifications.json"
+PENDING_DEVICES_FILE = DATA_DIR / "pending_devices.json"
+DISCOVERY_DECISIONS_FILE = DATA_DIR / "device_discovery_decisions.json"
+SYSTEM_MODE_FILE = DATA_DIR / "system_mode.json"
 
 INTERVAL = int(os.getenv("MONITOR_INTERVAL", "30"))
 CONFIRM_FAILURES = int(os.getenv("CONFIRM_FAILURES", "2"))
@@ -108,6 +111,76 @@ def reachability_devices():
         return {}
     devices = raw.get("devices", {}) if isinstance(raw, dict) else {}
     return devices if isinstance(devices, dict) else {}
+
+
+
+def pending_devices():
+    raw = load_json_file(PENDING_DEVICES_FILE, [])
+    result = {}
+    if isinstance(raw, list):
+        for row in raw:
+            if not isinstance(row, dict):
+                continue
+            mac = normalize_mac(row.get("mac"))
+            if mac:
+                result[mac] = row
+    return result
+
+
+def ignored_discoveries():
+    raw = load_json_file(DISCOVERY_DECISIONS_FILE, {"devices": {}})
+    devices = raw.get("devices", {}) if isinstance(raw, dict) else {}
+    if not isinstance(devices, dict):
+        return set()
+    return {
+        normalize_mac(mac)
+        for mac, details in devices.items()
+        if normalize_mac(mac) and isinstance(details, dict)
+        and str(details.get("decision", "")).lower() == "ignored"
+    }
+
+
+def emergency_active():
+    raw = load_json_file(SYSTEM_MODE_FILE, {})
+    return isinstance(raw, dict) and str(raw.get("mode", "normal")).lower() == "emergency"
+
+
+def topology_free_port_observations():
+    topology = load_topology()
+    nodes, _ = topology_runtime()
+    switch_id = next((node_id for node_id, node in nodes.items() if node.get("snmp_profile") == "dlink_dgs1100_08pv2_a1"), None)
+    if not switch_id:
+        return {}
+    states = dlink_port_states()
+    result = {}
+    for assignment in topology.get("port_assignments", []):
+        if str(assignment.get("node_id")) != switch_id:
+            continue
+        if bool(assignment.get("expected_up", False)):
+            continue
+        if str(assignment.get("role", "access")) in {"ignored", "sensor"}:
+            continue
+        # Una porta e' considerata realmente libera solo se la topologia non
+        # contiene alcuna relazione esplicita. L'assegnazione manuale di un
+        # dispositivo/nodo da parte dell'utente risolve quindi il drift senza
+        # dedurre o riscrivere automaticamente la topologia.
+        if normalize_mac(assignment.get("device_id")):
+            continue
+        if assignment.get("downstream_node_id") or assignment.get("upstream_node_id"):
+            continue
+        port = int(assignment.get("port", 0) or 0)
+        if port <= 0 or port not in states:
+            continue
+        node = nodes.get(switch_id, {})
+        label = str(assignment.get("label") or f"Porta {port}")
+        result[f"{switch_id}:{port}"] = {
+            "active": bool(states[port]),
+            "node_id": switch_id,
+            "node_name": str(node.get("name") or switch_id),
+            "port": port,
+            "label": label,
+        }
+    return result
 
 
 def device_policies():
@@ -1019,11 +1092,14 @@ def channel_enabled(channel, category):
     )
 
 
-def telegram(text):
+def telegram(text, reply_markup=None):
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         return "not_configured", None
     try:
-        data = urllib.parse.urlencode({"chat_id":TELEGRAM_CHAT_ID,"text":text}).encode()
+        payload = {"chat_id": TELEGRAM_CHAT_ID, "text": text}
+        if reply_markup is not None:
+            payload["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+        data = urllib.parse.urlencode(payload).encode()
         urllib.request.urlopen(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
             data=data, timeout=10).read()
         return "sent", None
@@ -1031,12 +1107,12 @@ def telegram(text):
         return "failed", str(e)
 
 
-def notify(title, body, category="services"):
+def notify(title, body, category="services", reply_markup=None):
     telegram_allowed = channel_enabled("telegram", category)
     fcm_allowed = channel_enabled("fcm", category)
 
     if telegram_allowed:
-        t_status, t_error = telegram(f"{title}\n\n{body}")
+        t_status, t_error = telegram(f"{title}\n\n{body}", reply_markup=reply_markup)
     else:
         t_status, t_error = "disabled", None
 
@@ -1235,10 +1311,119 @@ def detect_startup_gap(state):
 
 
 
+def latest_open_monitoring_event_id():
+    """Ritorna l'ultimo incidente di monitoring gia' aperto.
+
+    Evita che restart/gap consecutivi generino piu'
+    system.monitoring_interruption contemporaneamente aperti.
+    """
+    con = None
+    try:
+        import sqlite3
+        con = sqlite3.connect("/data/sentinel_events.db")
+        row = con.execute(
+            """
+            SELECT id
+            FROM events
+            WHERE event_type = 'system.monitoring_interruption'
+              AND correlation_key = 'home_system_availability'
+              AND lifecycle_status = 'open'
+            ORDER BY id DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        return int(row[0]) if row else None
+    except Exception:
+        return None
+    finally:
+        if con is not None:
+            con.close()
+
+
+def restore_open_service_incidents(key, event_base, label, correlation_key, snapshot, ended_at, continuous_event_id):
+    """Resolve persistent incidents; publish recovery only for continuous observation."""
+    incidents = DB.resolve_open_events(
+        "service", key, f"{event_base}.down", ended_at, continuous_event_id
+    )
+    if not incidents or continuous_event_id is None:
+        return None
+
+    latest = incidents[-1]
+    continuous = next(
+        (item for item in incidents if item["id"] == continuous_event_id), None
+    )
+    if continuous is None:
+        return None
+    return DB.record(
+        event_type=f"{event_base}.restored",
+        severity="RIPRISTINO",
+        source="event_monitor",
+        entity_type="service",
+        entity_id=key,
+        entity_name=label,
+        previous_state="DOWN",
+        new_state="UP",
+        lifecycle_status="instant",
+        ended_at=ended_at,
+        duration_seconds=continuous.get("duration_seconds"),
+        parent_event_id=latest["id"],
+        correlation_key=correlation_key,
+        notification_policy=latest.get("notification_policy") or "correlation_candidate",
+        details={
+            "snapshot": snapshot,
+            "reconciled_open_incident_ids": [item["id"] for item in incidents],
+        },
+    )
+
+
+def reconcile_persisted_service_state(db, key, event_base, item, last_cycle_at=None, observed_at=None):
+    incidents = db.open_events("service", key, f"{event_base}.down")
+    if not incidents:
+        return {"incidents": [], "continuous_event_id": None}
+    latest = incidents[-1]
+    continuous_event_id = None
+    same_persisted_incident = (
+        item.get("open_event_id") == latest["id"]
+        and item.get("started_at") == latest.get("started_at")
+    )
+    if same_persisted_incident and "continuous_open_event_id" in item:
+        # Preserve the first continuity decision. Reconstructed state must not
+        # become proof of continuous DOWN on a later UP observation.
+        continuous_event_id = (
+            latest["id"]
+            if item.get("continuous_open_event_id") == latest["id"]
+            else None
+        )
+    elif (
+        item.get("stable") is False
+        and same_persisted_incident
+        and last_cycle_at
+        and observed_at
+    ):
+        try:
+            gap = (datetime.fromisoformat(observed_at) - datetime.fromisoformat(last_cycle_at)).total_seconds()
+            if 0 <= gap <= max(INTERVAL * 2, 60):
+                continuous_event_id = latest["id"]
+        except (TypeError, ValueError):
+            pass
+    if not same_persisted_incident:
+        item["stable"] = False
+        item["candidate"] = False
+        item["count"] = 0
+        item["candidate_since"] = None
+    item["open_event_id"] = latest["id"]
+    item["started_at"] = latest.get("started_at")
+    item["suppressed_by_port"] = latest.get("notification_policy") == "correlated_child"
+    item["continuous_open_event_id"] = continuous_event_id
+    return {"incidents": incidents, "continuous_event_id": continuous_event_id}
+
+
 def main():
     state = load_state()
     state.setdefault("services", {})
     state.setdefault("devices", {})
+    state.setdefault("discoveries", {})
+    state.setdefault("topology_drift", {})
     state.setdefault("last_host_uptime", None)
 
     startup_gap = detect_startup_gap(state)
@@ -1246,6 +1431,8 @@ def main():
     pending_recovery = None
 
     if startup_gap:
+        existing_monitoring_event_id = latest_open_monitoring_event_id()
+
         activate_recovery_flag(
             {
                 "reason": "monitoring_gap",
@@ -1259,7 +1446,7 @@ def main():
             **startup_gap,
             "started_monotonic": time.monotonic(),
             "healthy_cycles": 0,
-            "incident_event_id": DB.record(
+            "incident_event_id": existing_monitoring_event_id or DB.record(
                 event_type="system.monitoring_interruption",
                 severity="CRITICO",
                 source="event_monitor",
@@ -1281,7 +1468,7 @@ def main():
         }
 
     print(
-        "Sentinel Event Monitor v1.18.0 avviato - "
+        f"Sentinel Event Monitor v{EVENT_MONITOR_VERSION} avviato - "
         "radice Sentinel + percorso di osservazione strutturale"
     )
 
@@ -1338,6 +1525,17 @@ def main():
             item.setdefault("candidate_since", None)
             item.setdefault("suppressed_by_port", False)
 
+            event_base, severity, corr, label = meta_for(key)
+            # Persistent incidents are authoritative across monitor restarts.
+            reconcile_persisted_service_state(
+                DB,
+                key,
+                event_base,
+                item,
+                state.get("last_cycle_at"),
+                cycle_started_at.isoformat(timespec="seconds"),
+            )
+
             if item["stable"] == current:
                 item["candidate"], item["count"] = current, 0
                 item["candidate_since"] = None
@@ -1369,7 +1567,6 @@ def main():
 
             item["stable"], item["count"] = current, 0
             item["candidate_since"] = None
-            event_base, severity, corr, label = meta_for(key)
             ts = now().isoformat(timespec="seconds")
 
             if not current:
@@ -1417,64 +1614,255 @@ def main():
                 item["suppressed_by_port"] = bool(parent_port)
                 changed.append((label, "DOWN", severity, eid))
             else:
-                duration = None
-                if item.get("started_at"):
-                    try:
-                        duration = int(
-                            (
-                                now()
-                                - datetime.fromisoformat(
-                                    item["started_at"]
-                                )
-                            ).total_seconds()
-                        )
-                    except Exception:
-                        pass
-
-                if item.get("open_event_id"):
-                    DB.resolve(
-                        item["open_event_id"],
-                        ts,
-                        duration,
-                    )
-
                 # Un ripristino pubblico deve esistere solo se era stato
                 # aperto e mostrato il corrispondente allarme. Questo evita
                 # ripristini orfani per stati derivati soppressi (es. collector
                 # durante indisponibilita di InfluxDB).
-                if not item.get("open_event_id"):
+                restore_id = restore_open_service_incidents(
+                    key,
+                    event_base,
+                    label,
+                    corr,
+                    snapshot,
+                    ts,
+                    item.get("continuous_open_event_id"),
+                )
+                if restore_id is None:
                     item["open_event_id"], item["started_at"] = None, None
                     continue
 
                 was_suppressed = bool(item.get("suppressed_by_port"))
-                eid = DB.record(
-                    event_type=f"{event_base}.restored",
-                    severity="RIPRISTINO",
-                    source="event_monitor",
-                    entity_type="service",
-                    entity_id=key,
-                    entity_name=label,
-                    previous_state="DOWN",
-                    new_state="UP",
-                    lifecycle_status="instant",
-                    ended_at=ts,
-                    duration_seconds=duration,
-                    parent_event_id=item.get("open_event_id"),
-                    correlation_key=corr,
-                    notification_policy=(
-                        "correlated_child" if was_suppressed else "correlation_candidate"
-                    ),
-                    details={
-                        "snapshot": snapshot,
-                        "check": CHECK_DETAILS.get(key, {}),
-                    },
-                )
+                eid = restore_id
                 item["open_event_id"], item["started_at"] = None, None
                 item["suppressed_by_port"] = False
                 if not was_suppressed:
                     changed.append(
                         (label, "RIPRISTINATO", "RIPRISTINO", eid)
                     )
+
+
+        # V1.0.1 - Topology drift: una porta fisica dichiarata libera non viene
+        # ignorata. Se SNMP la vede UP, Event Monitor apre un evento autonomo.
+        drift_changes = []
+        drift_now = topology_free_port_observations() if snapshot.get("influxdb") is True else {}
+        for key, observation in drift_now.items():
+            item = state["topology_drift"].setdefault(key, {"open_event_id": None, "started_at": None})
+            active = bool(observation.get("active"))
+            ts = now().isoformat(timespec="seconds")
+            entity_id = f"port:{observation['node_id']}:{observation['port']}"
+            entity_name = f"{observation['node_name']} — {observation['label']}"
+            if active and not item.get("open_event_id"):
+                eid = DB.record(
+                    event_type="topology.unexpected_port_link",
+                    severity="ATTENZIONE",
+                    source="event_monitor",
+                    entity_type="network",
+                    entity_id=entity_id,
+                    entity_name=entity_name,
+                    previous_state="DOWN",
+                    new_state="UP",
+                    lifecycle_status="open",
+                    started_at=ts,
+                    correlation_key=f"topology_drift:{key}",
+                    notification_policy="centralized",
+                    channels_requested=["telegram", "fcm"],
+                    details={
+                        "node_id": observation["node_id"],
+                        "port": observation["port"],
+                        "configured_label": observation["label"],
+                        "expected_up": False,
+                        "observed_up": True,
+                    },
+                )
+                item["open_event_id"], item["started_at"] = eid, ts
+                drift_changes.append((entity_name, "INATTESO", "ATTENZIONE", eid))
+            elif not active and item.get("open_event_id"):
+                duration = None
+                if item.get("started_at"):
+                    try:
+                        duration = int((now() - datetime.fromisoformat(item["started_at"])).total_seconds())
+                    except Exception:
+                        pass
+                parent_id = item.get("open_event_id")
+                DB.resolve(parent_id, ts, duration)
+                restored_eid = DB.record(
+                    event_type="topology.unexpected_port_link.restored",
+                    severity="RIPRISTINO",
+                    source="event_monitor",
+                    entity_type="network",
+                    entity_id=entity_id,
+                    entity_name=entity_name,
+                    previous_state="UP",
+                    new_state="DOWN",
+                    lifecycle_status="instant",
+                    ended_at=ts,
+                    duration_seconds=duration,
+                    parent_event_id=parent_id,
+                    correlation_key=f"topology_drift:{key}",
+                    notification_policy="centralized",
+                    channels_requested=["telegram", "fcm"],
+                    details={"node_id": observation["node_id"], "port": observation["port"]},
+                )
+                item["open_event_id"], item["started_at"] = None, None
+                drift_changes.append((entity_name, "RISOLTO", "RIPRISTINO", restored_eid))
+
+        # V2 Alpha2 - Se una discrepanza scompare perché la configurazione
+        # topologica è stata corretta (per esempio una porta libera viene
+        # riclassificata come sensor), la chiusura non può dipendere da un
+        # cambio fisico DOWN. L'evento precedente va risolto perché la sua
+        # condizione autorevole non esiste più.
+        stale_drift_keys = [
+            key for key, item in state["topology_drift"].items()
+            if key not in drift_now and isinstance(item, dict)
+            and item.get("open_event_id")
+        ]
+        current_topology = load_topology()
+        current_nodes, _ = topology_runtime()
+        for key in stale_drift_keys:
+            item = state["topology_drift"].get(key, {})
+            try:
+                node_id, raw_port = key.rsplit(":", 1)
+                port_number = int(raw_port)
+            except Exception:
+                node_id, port_number = key, 0
+            assignment = next((
+                row for row in current_topology.get("port_assignments", [])
+                if str(row.get("node_id")) == node_id
+                and int(row.get("port", 0) or 0) == port_number
+            ), {})
+            node = current_nodes.get(node_id, {})
+            label = str(assignment.get("label") or f"Porta {port_number}")
+            entity_id = f"port:{node_id}:{port_number}"
+            entity_name = f"{str(node.get('name') or node_id)} — {label}"
+            ts = now().isoformat(timespec="seconds")
+            duration = None
+            if item.get("started_at"):
+                try:
+                    duration = int((now() - datetime.fromisoformat(item["started_at"])).total_seconds())
+                except Exception:
+                    pass
+            parent_id = item.get("open_event_id")
+            DB.resolve(parent_id, ts, duration)
+            restored_eid = DB.record(
+                event_type="topology.unexpected_port_link.restored",
+                severity="RIPRISTINO",
+                source="event_monitor",
+                entity_type="network",
+                entity_id=entity_id,
+                entity_name=entity_name,
+                previous_state="UNEXPECTED",
+                new_state="CONFIGURED",
+                lifecycle_status="instant",
+                ended_at=ts,
+                duration_seconds=duration,
+                parent_event_id=parent_id,
+                correlation_key=f"topology_drift:{key}",
+                notification_policy="centralized",
+                channels_requested=["telegram", "fcm"],
+                details={
+                    "node_id": node_id,
+                    "port": port_number,
+                    "resolution_reason": "topology_configuration_changed",
+                    "current_role": str(assignment.get("role") or "access"),
+                    "current_label": label,
+                    "expected_up": bool(assignment.get("expected_up", False)),
+                },
+            )
+            item["open_event_id"], item["started_at"] = None, None
+            drift_changes.append((entity_name, "RISOLTO_CONFIG", "RIPRISTINO", restored_eid))
+
+        if drift_changes and pending_recovery is None:
+            anomalies = [x for x in drift_changes if x[1] == "INATTESO"]
+            title = "Network Sentinel — TOPOLOGIA" if anomalies else "Network Sentinel — RIPRISTINO"
+            body = "\n".join(
+                f"• {label}: " + (
+                    "porta configurata libera ma fisicamente attiva. Verificare il collegamento e aggiornare la topologia."
+                    if status == "INATTESO" else
+                    "discrepanza topologica risolta dalla configurazione della porta."
+                    if status == "RISOLTO_CONFIG" else
+                    "discrepanza topologica risolta."
+                )
+                for label, status, _, _ in drift_changes
+            )
+            t_status, t_error, f_status, f_error = notify(
+                title, body, "services" if anomalies else "recovery"
+            )
+            for _, _, _, event_id in drift_changes:
+                if event_id:
+                    DB.update_notification_result(
+                        event_id, ["telegram", "fcm"],
+                        t_status, t_error, f_status, f_error,
+                    )
+
+        # V2 - Device discovery centralizzata. Il collector produce il pending;
+        # Event Monitor apre/chiude l'evento e decide le notifiche.
+        pending = pending_devices()
+        auth = set(authorized_names())
+        ignored = ignored_discoveries()
+        current_discovery = set(pending) - auth - ignored
+        for mac in sorted(current_discovery):
+            dev = pending.get(mac, {})
+            item = state["discoveries"].setdefault(mac, {"open_event_id": None, "started_at": None, "notified": False})
+            if item.get("open_event_id"):
+                continue
+            ts = now().isoformat(timespec="seconds")
+            name = str(dev.get("hostname") or dev.get("name") or mac).strip() or mac
+            details = {
+                "ip": str(dev.get("ip") or "none"),
+                "hostname": str(dev.get("hostname") or ""),
+                "interface": dev.get("interface"),
+            }
+            eid = DB.record(
+                event_type="device.discovered",
+                severity="INFO",
+                source="event_monitor",
+                entity_type="device",
+                entity_id=mac,
+                entity_name=name,
+                previous_state=None,
+                new_state="PENDING",
+                lifecycle_status="open",
+                started_at=ts,
+                correlation_key=f"device_discovery:{mac}",
+                notification_policy="centralized",
+                channels_requested=["telegram", "fcm"],
+                details=details,
+            )
+            item["open_event_id"], item["started_at"] = eid, ts
+            if pending_recovery is None and not emergency_active():
+                keyboard = {
+                    "inline_keyboard": [
+                        [{"text": "REGISTRA DISPOSITIVO", "callback_data": f"register|{mac}"}],
+                        [{"text": "REGISTRA E ASSEGNA NOME", "callback_data": f"regname|{mac}"}],
+                        [{"text": "LASCIA SCONOSCIUTO", "callback_data": f"ignore|{mac}"}],
+                    ]
+                }
+                t_status, t_error, f_status, f_error = notify(
+                    "Network Sentinel — NUOVO DISPOSITIVO",
+                    f"Dispositivo: {name}\nIP: {details['ip']}\nMAC: {mac}",
+                    "devices",
+                    reply_markup=keyboard,
+                )
+                DB.update_notification_result(
+                    eid, ["telegram", "fcm"],
+                    t_status, t_error, f_status, f_error,
+                )
+                item["notified"] = True
+
+        for mac, item in list(state["discoveries"].items()):
+            if mac in current_discovery or not isinstance(item, dict):
+                continue
+            if item.get("open_event_id"):
+                ts = now().isoformat(timespec="seconds")
+                duration = None
+                if item.get("started_at"):
+                    try:
+                        duration = int((now() - datetime.fromisoformat(item["started_at"])).total_seconds())
+                    except Exception:
+                        pass
+                DB.resolve(item["open_event_id"], ts, duration)
+            item["open_event_id"], item["started_at"] = None, None
+            item["notified"] = False
 
         device_changes = []
         names = authorized_names()

@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 SERVICE_NAME = "sentinel-web-panel"
-VERSION = "0.15.0-rc1"
+VERSION = "0.19.0-alpha1"
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("WEB_DATA_DIR", "/data")).resolve()
 DB_PATH = DATA_DIR / "web_panel.db"
@@ -556,6 +556,7 @@ def base_context(session: dict[str, Any], active: str, mode: str = "normal", unr
         "bool_label": bool_label,
         "display_state": display_state,
         "format_datetime": format_datetime,
+        "format_bytes": format_bytes,
     }
 
 
@@ -622,7 +623,7 @@ async def overview(request: Request):
 
 
 @app.get("/devices", response_class=HTMLResponse)
-async def devices_page(request: Request):
+async def devices_page(request: Request, onboarding: str = "all"):
     session = require_page_session(request)
     if isinstance(session, RedirectResponse):
         return session
@@ -632,13 +633,27 @@ async def devices_page(request: Request):
     summary = summary_r.get("data") if isinstance(summary_r.get("data"), dict) else None
     attention = attention_r.get("data") if isinstance(attention_r.get("data"), dict) else None
     mode = visual_mode(summary, attention)
+    allowed_onboarding = {"all", "pending", "registered", "ignored", "online", "offline"}
+    selected_onboarding = onboarding if onboarding in allowed_onboarding else "all"
     normalized = []
     for d in rows:
+        discovery_status = str(d.get("discovery_status") or ("registered" if d.get("registered") else "pending")).strip().lower()
+        online = d.get("online") is True
+        if selected_onboarding == "pending" and discovery_status != "pending":
+            continue
+        if selected_onboarding == "registered" and discovery_status != "registered":
+            continue
+        if selected_onboarding == "ignored" and discovery_status != "ignored":
+            continue
+        if selected_onboarding == "online" and not online:
+            continue
+        if selected_onboarding == "offline" and online:
+            continue
         status_raw = str(d.get("final_status") or "PENDING").strip().lower()
         state = {"online": "up", "offline": "down", "unreachable": "down", "power_saving": "power_saving", "pending": "pending"}.get(status_raw, "unknown")
-        normalized.append({**d, "web_state": display_state(state)})
+        normalized.append({**d, "web_state": display_state(state), "discovery_status": discovery_status})
     ctx = base_context(session, "devices", mode, unread_total(attention))
-    ctx.update(devices=normalized, devices_available=devices_r.get("available", False), summary=summary)
+    ctx.update(devices=normalized, devices_available=devices_r.get("available", False), summary=summary, onboarding_filter=selected_onboarding)
     return render("devices.html", **ctx)
 
 
@@ -665,6 +680,25 @@ async def events_page(request: Request):
     ctx = base_context(session, "events", mode, unread_total(attention))
     ctx.update(events=visible, events_available=events_r.get("available", False), attention=attention, event_summary=event_summary_r.get("data") if isinstance(event_summary_r.get("data"), dict) else None)
     return render("events.html", **ctx)
+
+
+@app.get("/security", response_class=HTMLResponse)
+async def security_page(request: Request):
+    session = require_page_session(request)
+    if isinstance(session, RedirectResponse):
+        return session
+    security_r, summary_r, attention_r = await _gather(
+        ("/api/v1/security/summary", True),
+        ("/api/v1/summary", True),
+        ("/api/v1/event-log/attention-summary?reader_id=owner", True),
+    )
+    security = security_r.get("data") if security_r.get("available") and isinstance(security_r.get("data"), dict) else None
+    summary = summary_r.get("data") if isinstance(summary_r.get("data"), dict) else None
+    attention = attention_r.get("data") if isinstance(attention_r.get("data"), dict) else None
+    mode = visual_mode(summary, attention)
+    ctx = base_context(session, "security", mode, unread_total(attention))
+    ctx.update(security=security, security_available=security_r.get("available", False) and isinstance(security, dict) and security.get("available") is not False)
+    return render("security.html", **ctx)
 
 
 @app.get("/monitoring", response_class=HTMLResponse)
@@ -743,7 +777,13 @@ async def network_port_config_page(request: Request, node_id: str, port_number: 
         ("/api/v1/event-log/attention-summary?reader_id=owner", True),
     )
     topology = topology_r.get("data") if topology_r.get("available") and isinstance(topology_r.get("data"), dict) else None
-    devices = devices_r.get("data") if devices_r.get("available") and isinstance(devices_r.get("data"), list) else []
+    devices_raw = devices_r.get("data") if devices_r.get("available") and isinstance(devices_r.get("data"), list) else []
+    devices = [
+        item for item in devices_raw
+        if isinstance(item, dict)
+        and item.get("registered") is True
+        and item.get("is_sentinel_host") is not True
+    ]
     summary = summary_r.get("data") if isinstance(summary_r.get("data"), dict) else None
     attention = attention_r.get("data") if isinstance(attention_r.get("data"), dict) else None
     mode = visual_mode(summary, attention)
@@ -799,7 +839,7 @@ async def network_port_config_save(
         "label": label.strip()[:120],
         "device_id": current.get("device_id"),
         "enabled": enabled == "on",
-        "role": role if role in {"access", "uplink", "downlink", "unused"} else str(current.get("role") or "access"),
+        "role": role if role in {"access", "uplink", "downlink", "free", "ignored", "sensor"} else str(current.get("role") or "access"),
         "monitor_link": monitor_link == "on",
         "alert_errors": alert_errors == "on",
         "alert_discards": alert_discards == "on",
@@ -811,6 +851,21 @@ async def network_port_config_save(
     }
     relation_type = relation_type.strip().lower()
     relation_value = relation_value.strip()
+    if payload["role"] == "sensor":
+        # Destinazione SPAN/mirror: nessuna relazione device/nodo e soltanto
+        # controllo del link fisico. I frame duplicati non diventano device.
+        payload.update({
+            "enabled": True,
+            "monitor_link": True,
+            "expected_up": True,
+            "alert_errors": False,
+            "alert_discards": False,
+            "device_id": None,
+            "downstream_node_id": None,
+            "upstream_node_id": None,
+            "passive_device_ids": [],
+        })
+        relation_type = "none"
     if relation_type == "none":
         payload["device_id"] = None
         payload["downstream_node_id"] = None
@@ -913,18 +968,21 @@ async def device_detail_page(request: Request, mac: str, result: str = ""):
     session = require_page_session(request)
     if isinstance(session, RedirectResponse):
         return session
-    device_r, reach_r, categories_r, notifications_r, summary_r, attention_r = await _gather(
+    device_r, reach_r, categories_r, notifications_r, topology_r, summary_r, attention_r, security_r = await _gather(
         (f"/api/v1/devices/{mac}", True),
         (f"/api/v1/devices/{mac}/reachability", True),
         ("/api/v1/device-categories", True),
         (f"/api/v1/devices/{mac}/notifications", True),
+        ("/api/v1/network-topology", True),
         ("/api/v1/summary", True),
         ("/api/v1/event-log/attention-summary?reader_id=owner", True),
+        (f"/api/v1/security/devices/{mac}", True),
     )
     device = device_r.get("data") if device_r.get("available") and isinstance(device_r.get("data"), dict) else None
     reach = reach_r.get("data") if reach_r.get("available") and isinstance(reach_r.get("data"), dict) else None
     categories = categories_r.get("data") if categories_r.get("available") and isinstance(categories_r.get("data"), dict) else {}
     notification_policy = notifications_r.get("data") if notifications_r.get("available") and isinstance(notifications_r.get("data"), dict) else None
+    topology = topology_r.get("data") if topology_r.get("available") and isinstance(topology_r.get("data"), dict) else {}
     services_r = {"available": False, "data": None}
     removal_r = {"available": False, "data": None}
     if isinstance(device, dict):
@@ -937,6 +995,7 @@ async def device_detail_page(request: Request, mac: str, result: str = ""):
     removal_preview = removal_r.get("data") if removal_r.get("available") and isinstance(removal_r.get("data"), dict) else None
     summary = summary_r.get("data") if isinstance(summary_r.get("data"), dict) else None
     attention = attention_r.get("data") if isinstance(attention_r.get("data"), dict) else None
+    security_device = security_r.get("data") if security_r.get("available") and isinstance(security_r.get("data"), dict) else None
     mode = visual_mode(summary, attention)
     current_controls: set[str] = set()
     if isinstance(services, dict):
@@ -957,6 +1016,9 @@ async def device_detail_page(request: Request, mac: str, result: str = ""):
         "services_ok": "Controlli servizio aggiornati tramite Sentinel API/Kuma Bridge.",
         "rename_ok": "Nome dispositivo aggiornato.",
         "register_ok": "Dispositivo registrato.",
+        "ignore_ok": "Dispositivo ignorato. La discovery non generera' nuovi avvisi finche' non viene ripristinato.",
+        "restore_pending_ok": "Dispositivo ripristinato tra quelli da registrare.",
+        "topology_ok": "Posizione topologica aggiornata.",
         "remove_ok": "Dispositivo rimosso dal registro Sentinel.",
         "write_failed": "Operazione non completata: la Sentinel API non ha confermato la modifica.",
         "confirmation_required": "Conferma richiesta per questa operazione.",
@@ -968,10 +1030,13 @@ async def device_detail_page(request: Request, mac: str, result: str = ""):
         services=services, services_available=services_r.get("available",False),
         categories=categories, categories_available=categories_r.get("available",False),
         notification_policy=notification_policy, notifications_available=notifications_r.get("available",False),
+        topology=topology, topology_available=topology_r.get("available",False),
         current_controls=current_controls, removal_preview=removal_preview,
         removal_preview_available=removal_r.get("available", False),
+        security_device=security_device,
+        security_available=security_r.get("available", False) and isinstance(security_device, dict) and security_device.get("available") is not False,
         result_message=messages.get(result),
-        result_ok=result in {"wake_ok","internet_ok","policy_ok","category_ok","services_ok","rename_ok","register_ok","remove_ok"},
+        result_ok=result in {"wake_ok","internet_ok","policy_ok","category_ok","services_ok","rename_ok","register_ok","ignore_ok","restore_pending_ok","topology_ok","remove_ok"},
     )
     return render("device_detail.html", **ctx)
 
@@ -1503,6 +1568,62 @@ async def device_register(request: Request, mac: str, csrf_token: str = Form(...
     verified = result.get("ok") is True and data.get("status") == "registered"
     audit(request, "device_register", "success" if verified else "failed", username=session.get("username"), details=f"mac={mac};controls={','.join(controls)};verified={verified}")
     return RedirectResponse(f"/devices/{mac}?result=" + ("register_ok" if verified else "write_failed"), status_code=status.HTTP_303_SEE_OTHER)
+
+
+
+@app.post("/devices/{mac}/ignore")
+async def device_ignore(request: Request, mac: str, csrf_token: str = Form(...), confirm_action: str = Form(default="")):
+    session = require_controlled_write(request, csrf_token)
+    if isinstance(session, HTMLResponse):
+        return session
+    if confirm_action.strip().upper() != "IGNORA":
+        return RedirectResponse(f"/devices/{mac}?result=confirmation_required", status_code=status.HTTP_303_SEE_OTHER)
+    result = await sentinel_controlled_write(f"/api/v1/devices/{mac}/ignore", {})
+    data = result.get("data") if isinstance(result.get("data"), dict) else {}
+    verified = result.get("ok") is True and data.get("status") == "ignored"
+    audit(request, "device_ignore", "success" if verified else "failed", username=session.get("username"), details=f"mac={mac};verified={verified}")
+    return RedirectResponse(f"/devices/{mac}?result=" + ("ignore_ok" if verified else "write_failed"), status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post("/devices/{mac}/restore-pending")
+async def device_restore_pending(request: Request, mac: str, csrf_token: str = Form(...), confirm_action: str = Form(default="")):
+    session = require_controlled_write(request, csrf_token)
+    if isinstance(session, HTMLResponse):
+        return session
+    if confirm_action.strip().upper() != "RIPRISTINA":
+        return RedirectResponse(f"/devices/{mac}?result=confirmation_required", status_code=status.HTTP_303_SEE_OTHER)
+    result = await sentinel_controlled_write(f"/api/v1/devices/{mac}/restore-pending", {})
+    data = result.get("data") if isinstance(result.get("data"), dict) else {}
+    verified = result.get("ok") is True and data.get("status") == "pending"
+    audit(request, "device_restore_pending", "success" if verified else "failed", username=session.get("username"), details=f"mac={mac};verified={verified}")
+    return RedirectResponse(f"/devices/{mac}?result=" + ("restore_pending_ok" if verified else "write_failed"), status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post("/devices/{mac}/topology")
+async def device_topology(request: Request, mac: str, csrf_token: str = Form(...), attachment_type: str = Form(default="none"), parent_node_id: str = Form(default=""), parent_port: str = Form(default=""), confirm_save: str = Form(default="")):
+    session = require_controlled_write(request, csrf_token)
+    if isinstance(session, HTMLResponse):
+        return session
+    if confirm_save != "yes":
+        return RedirectResponse(f"/devices/{mac}?result=confirmation_required", status_code=status.HTTP_303_SEE_OTHER)
+    try:
+        port = int(parent_port) if parent_port.strip() else None
+    except ValueError:
+        port = None
+    current = await sentinel_get(f"/api/v1/devices/{mac}/notifications", authenticated=True)
+    current_data = current.get("data") if isinstance(current.get("data"), dict) else {}
+    payload = {
+        "notifications_enabled": bool(current_data.get("enabled", True)),
+        "impact": str(current_data.get("impact", "none")),
+        "attachment_type": attachment_type.strip() or "none",
+        "parent_node_id": parent_node_id.strip() or None,
+        "parent_port": port,
+    }
+    result = await sentinel_controlled_put(f"/api/v1/devices/{mac}/monitoring-profile", payload)
+    data = result.get("data") if isinstance(result.get("data"), dict) else {}
+    verified = result.get("ok") is True and data.get("status") == "updated"
+    audit(request, "device_topology", "success" if verified else "failed", username=session.get("username"), details=f"mac={mac};attachment={attachment_type};verified={verified}")
+    return RedirectResponse(f"/devices/{mac}?result=" + ("topology_ok" if verified else "write_failed"), status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.post("/devices/{mac}/remove")

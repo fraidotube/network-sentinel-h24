@@ -3,6 +3,8 @@ import json
 import os
 import subprocess
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -22,8 +24,6 @@ from telegram.ext import (
 
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
 AUTHORIZED_FILE = DATA_DIR / "authorized_hosts.json"
-PENDING_FILE = DATA_DIR / "pending_devices.json"
-NOTIFIED_FILE = DATA_DIR / "telegram_notified.json"
 PENDING_INPUT_FILE = DATA_DIR / "pending_input.json"
 STATE_DEVICES_FILE = DATA_DIR / "device_states.json"
 REACHABILITY_FILE = DATA_DIR / "reachability.json"
@@ -43,6 +43,8 @@ EVENT_STORE = EventStore(EVENTS_DB_FILE)
 
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 ALLOWED_CHAT_ID = int(os.getenv("TELEGRAM_CHAT_ID", "0"))
+SENTINEL_API_URL = os.getenv("SENTINEL_API_URL", "http://sentinel-api:8088").rstrip("/")
+SENTINEL_API_KEY = os.getenv("SENTINEL_API_KEY", "").strip()
 
 FRITZ_ADDRESS = os.getenv("FRITZ_ADDRESS", "192.168.10.1").strip()
 FRITZ_USER = os.getenv("FRITZ_USER", "").strip()
@@ -52,6 +54,43 @@ FIREBASE_CREDENTIALS = os.getenv(
     "GOOGLE_APPLICATION_CREDENTIALS",
     "/run/secrets/firebase-service-account.json",
 ).strip()
+
+
+
+def sentinel_api(method, path, payload=None):
+    if not SENTINEL_API_KEY:
+        raise RuntimeError("SENTINEL_API_KEY mancante nel Telegram Bot")
+    data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        f"{SENTINEL_API_URL}{path}",
+        data=data,
+        method=method,
+        headers={
+            "X-API-Key": SENTINEL_API_KEY,
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            raw = response.read().decode("utf-8")
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Sentinel API HTTP {exc.code}: {detail}") from exc
+
+
+def api_devices():
+    raw = sentinel_api("GET", "/api/v1/devices")
+    if not isinstance(raw, list):
+        return {}
+    result = {}
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        mac = normalize_mac(item.get("mac"))
+        if mac:
+            result[mac] = item
+    return result
 
 
 def load_json(path, default):
@@ -164,15 +203,6 @@ def current_states():
     return result
 
 
-def pending_devices():
-    rows = load_json(PENDING_FILE, [])
-    return {
-        normalize_mac(row.get("mac")): row
-        for row in rows
-        if isinstance(row, dict) and row.get("mac")
-    }
-
-
 def authorized_dict():
     data = load_json(AUTHORIZED_FILE, {})
     if isinstance(data.get("authorized_hosts"), dict):
@@ -193,16 +223,6 @@ def authorized_dict():
     for mac in data.get("authorized_macs", []):
         result[normalize_mac(mac)] = {"nickname": "", "registered_at": None}
     return result
-
-
-def save_authorized(items):
-    save_json(
-        AUTHORIZED_FILE,
-        {
-            "authorized_hosts": items,
-            "_comment": "Gestito da sentinel-telegram-bot v4",
-        },
-    )
 
 
 def mode_data():
@@ -342,7 +362,8 @@ def main_menu_keyboard():
     return InlineKeyboardMarkup(
         [
             [InlineKeyboardButton("DISPOSITIVI REGISTRATI", callback_data="menu|registered")],
-            [InlineKeyboardButton("DISPOSITIVI SCONOSCIUTI", callback_data="menu|unknown")],
+            [InlineKeyboardButton("DA REGISTRARE", callback_data="menu|pending")],
+            [InlineKeyboardButton("DISPOSITIVI IGNORATI", callback_data="menu|ignored")],
             [InlineKeyboardButton("DISPOSITIVI ONLINE", callback_data="menu|online")],
             [InlineKeyboardButton("GESTIONE ACCESSO INTERNET", callback_data="menu|internet")],
             [InlineKeyboardButton(mode_label, callback_data="menu|mode")],
@@ -374,54 +395,58 @@ async def menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await show_main_menu(update.effective_chat.id, context)
 
 
-def device_button(mac, state):
-    return InlineKeyboardButton(
-        display_name(mac, state),
-        callback_data=f"device|{mac}",
-    )
+def device_button(mac, device):
+    label = str(device.get("name") or device.get("hostname") or mac)
+    return InlineKeyboardButton(label, callback_data=f"device|{mac}")
 
 
 async def show_device_list(query, category):
-    states = current_states()
-    auth = authorized_dict()
+    try:
+        devices = api_devices()
+    except Exception as exc:
+        return await query.edit_message_text(f"Inventario non disponibile: {exc}")
 
+    items = [d for d in devices.values() if d.get("is_sentinel_host") is not True]
     if category == "registered":
-        macs = sorted(auth, key=lambda m: display_name(m, states.get(m)).lower())
+        items = [d for d in items if d.get("discovery_status") == "registered"]
         title = "DISPOSITIVI REGISTRATI"
-    elif category == "unknown":
-        macs = sorted(
-            [m for m in states if m not in auth],
-            key=lambda m: display_name(m, states.get(m)).lower(),
-        )
-        title = "DISPOSITIVI SCONOSCIUTI"
+    elif category == "pending":
+        items = [d for d in items if d.get("discovery_status") == "pending"]
+        title = "DA REGISTRARE"
+    elif category == "ignored":
+        items = [d for d in items if d.get("discovery_status") == "ignored"]
+        title = "DISPOSITIVI IGNORATI"
     elif category == "online":
-        macs = sorted(
-            [m for m, s in states.items() if bool(s.get("active"))],
-            key=lambda m: display_name(m, states.get(m)).lower(),
-        )
+        items = [d for d in items if d.get("online") is True]
         title = "DISPOSITIVI ONLINE"
     else:
-        macs = sorted(states, key=lambda m: display_name(m, states.get(m)).lower())
         title = "GESTIONE ACCESSO INTERNET"
 
-    rows = [[device_button(mac, states.get(mac, {}))] for mac in macs]
+    items.sort(key=lambda d: str(d.get("name") or d.get("hostname") or d.get("mac") or "").lower())
+    rows = [[device_button(normalize_mac(d.get("mac")), d)] for d in items]
     rows.append([InlineKeyboardButton("INDIETRO", callback_data="menu|home")])
-
     await query.edit_message_text(
-        f"NETWORK SENTINEL — {title}\n\nTotale: {len(macs)}",
+        f"NETWORK SENTINEL — {title}\n\nTotale: {len(items)}",
         reply_markup=InlineKeyboardMarkup(rows),
     )
 
 
 async def show_device_card(query, mac):
-    states = current_states()
-    auth = authorized_dict()
-    state = states.get(mac, {})
-    registered = mac in auth
-    nickname = auth.get(mac, {}).get("nickname", "")
-    ip = str(state.get("ip", "none"))
-    active = bool(state.get("active"))
-    interface = state.get("interface", "unknown")
+    try:
+        devices = api_devices()
+    except Exception as exc:
+        return await query.edit_message_text(f"Inventario non disponibile: {exc}")
+    device = devices.get(mac)
+    if device is None:
+        return await query.edit_message_text(f"Dispositivo non disponibile: {mac}")
+
+    state = current_states().get(mac, {})
+    registered = device.get("registered") is True
+    discovery_status = str(device.get("discovery_status") or ("registered" if registered else "pending"))
+    nickname = str(device.get("nickname") or "")
+    ip = str(device.get("ip") or "none")
+    active = device.get("online") is True
+    interface = device.get("interface") or "unknown"
 
     internet_text = "non verificabile"
     blocked = None
@@ -432,32 +457,40 @@ async def show_device_card(query, mac):
         except Exception as exc:
             internet_text = f"errore verifica: {exc}"
 
+    onboarding_label = {
+        "registered": "registrato",
+        "ignored": "ignorato",
+        "pending": "da registrare",
+    }.get(discovery_status, discovery_status)
     text = (
         "NETWORK SENTINEL — DISPOSITIVO\n\n"
-        f"Nome: {display_name(mac, state)}\n"
-        f"Nome FRITZ!Box: {state.get('hostname', 'unknown')}\n"
+        f"Nome: {device.get('name') or mac}\n"
+        f"Nome FRITZ!Box: {device.get('hostname') or 'unknown'}\n"
         f"Nickname: {nickname or 'non assegnato'}\n"
         f"IP: {ip}\n"
         f"MAC: {mac}\n"
         f"Collegamento: {interface}\n"
         f"Stato: {'online' if active else 'offline'}\n"
-        f"Registrazione: {'registrato' if registered else 'sconosciuto'}\n"
+        f"Onboarding: {onboarding_label}\n"
         f"Accesso Internet: {internet_text}"
     )
 
     rows = []
-    if registered:
+    if discovery_status == "registered":
         rows.append([InlineKeyboardButton("RINOMINA", callback_data=f"rename|{mac}")])
         rows.append([InlineKeyboardButton("RIMUOVI DAI REGISTRATI", callback_data=f"removeask|{mac}")])
+    elif discovery_status == "ignored":
+        rows.append([InlineKeyboardButton("RIPRISTINA COME DA REGISTRARE", callback_data=f"restorepending|{mac}")])
     else:
         rows.append([InlineKeyboardButton("REGISTRA", callback_data=f"register|{mac}")])
         rows.append([InlineKeyboardButton("REGISTRA E ASSEGNA NOME", callback_data=f"regname|{mac}")])
+        rows.append([InlineKeyboardButton("IGNORA", callback_data=f"ignore|{mac}")])
 
     wol = wol_devices().get(mac)
-    if wol and wol.get("enabled"):
+    if wol and wol.get("enabled") and registered:
         rows.append([InlineKeyboardButton("ACCENDI DISPOSITIVO", callback_data=f"wakeask|{mac}")])
 
-    if ip not in {"", "none", "unknown"}:
+    if registered and ip not in {"", "none", "unknown"}:
         if blocked:
             rows.append([InlineKeyboardButton("RIPRISTINA ACCESSO INTERNET", callback_data=f"unblockask|{mac}")])
         else:
@@ -465,28 +498,6 @@ async def show_device_card(query, mac):
 
     rows.append([InlineKeyboardButton("INDIETRO AL MENU", callback_data="menu|home")])
     await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(rows))
-
-
-async def send_new_device(chat_id, context, dev):
-    if emergency_active():
-        return
-
-    mac = normalize_mac(dev["mac"])
-    text = (
-        "NETWORK SENTINEL — NUOVO DISPOSITIVO\n\n"
-        f"Nome rilevato: {dev.get('hostname', 'unknown')}\n"
-        f"IP: {dev.get('ip', 'none')}\n"
-        f"MAC: {mac}\n"
-        f"Collegamento: {dev.get('interface', 'unknown')}"
-    )
-    keyboard = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("REGISTRA DISPOSITIVO", callback_data=f"register|{mac}")],
-            [InlineKeyboardButton("REGISTRA E ASSEGNA NOME", callback_data=f"regname|{mac}")],
-            [InlineKeyboardButton("LASCIA SCONOSCIUTO", callback_data=f"ignore|{mac}")],
-        ]
-    )
-    await context.bot.send_message(chat_id=chat_id, text=text, reply_markup=keyboard)
 
 
 async def ask_internet_after_registration(message, mac):
@@ -530,7 +541,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 f"Modalità attuale: {mode_data()['mode'].upper()}",
                 reply_markup=main_menu_keyboard(),
             )
-        if value in {"registered", "unknown", "online", "internet"}:
+        if value in {"registered", "pending", "ignored", "online", "internet"}:
             return await show_device_list(query, value)
         if value == "mode":
             mode = mode_data()["mode"]
@@ -554,17 +565,31 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return await show_device_card(query, mac)
 
     if action == "ignore":
+        try:
+            sentinel_api("POST", f"/api/v1/devices/{mac}/ignore", {})
+        except Exception as exc:
+            return await query.message.reply_text(f"Operazione non completata: {exc}")
         await query.edit_message_reply_markup(reply_markup=None)
-        return await query.message.reply_text(f"Dispositivo lasciato sconosciuto: {mac}")
+        return await query.message.reply_text(f"Dispositivo ignorato: {mac}")
+
+    if action == "restorepending":
+        try:
+            sentinel_api("POST", f"/api/v1/devices/{mac}/restore-pending", {})
+        except Exception as exc:
+            return await query.message.reply_text(f"Ripristino non completato: {exc}")
+        await query.edit_message_reply_markup(reply_markup=None)
+        return await query.message.reply_text(f"Dispositivo ripristinato tra quelli da registrare: {mac}")
 
     if action == "register":
-        items = authorized_dict()
         state = current_states().get(mac, {})
-        items[mac] = {
-            "nickname": str(state.get("hostname", "")).strip(),
-            "registered_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-        }
-        save_authorized(items)
+        try:
+            sentinel_api(
+                "POST",
+                f"/api/v1/devices/{mac}/register",
+                {"nickname": str(state.get("hostname", "")).strip() or None, "category": "other", "service_controls": []},
+            )
+        except Exception as exc:
+            return await query.message.reply_text(f"Registrazione non completata: {exc}")
         await query.edit_message_reply_markup(reply_markup=None)
         await query.message.reply_text(f"Dispositivo registrato: {display_name(mac, state)}")
         return await ask_internet_after_registration(query.message, mac)
@@ -596,14 +621,14 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
     if action == "remove":
-        items = authorized_dict()
-        items.pop(mac, None)
-        save_authorized(items)
-        # Rende nuovamente notificabile il MAC.
-        notified = set(load_json(NOTIFIED_FILE, []))
-        if mac in notified:
-            notified.remove(mac)
-            save_json(NOTIFIED_FILE, sorted(notified))
+        try:
+            sentinel_api(
+                "POST",
+                f"/api/v1/devices/{mac}/remove",
+                {"remove_service_controls": False},
+            )
+        except Exception as exc:
+            return await query.message.reply_text(f"Rimozione non completata: {exc}")
         return await query.edit_message_text(
             f"Dispositivo rimosso dai registrati: {mac}",
             reply_markup=InlineKeyboardMarkup(
@@ -833,20 +858,20 @@ async def text_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     mac = normalize_mac(pending.get("mac"))
     action = pending.get("action")
-    items = authorized_dict()
-    existing = items.get(mac, {})
+    try:
+        if action == "regname":
+            sentinel_api(
+                "POST",
+                f"/api/v1/devices/{mac}/register",
+                {"nickname": nickname, "category": "other", "service_controls": []},
+            )
+        else:
+            sentinel_api("POST", f"/api/v1/devices/{mac}/rename", {"nickname": nickname})
+    except Exception as exc:
+        return await update.message.reply_text(f"Operazione non completata: {exc}")
 
-    items[mac] = {
-        "nickname": nickname,
-        "registered_at": existing.get("registered_at")
-        or datetime.now().astimezone().isoformat(timespec="seconds"),
-    }
-    save_authorized(items)
     save_json(PENDING_INPUT_FILE, {})
-
-    await update.message.reply_text(
-        f"Nome assegnato: {nickname}\nMAC: {mac}"
-    )
+    await update.message.reply_text(f"Nome assegnato: {nickname}\nMAC: {mac}")
     if action == "regname":
         await ask_internet_after_registration(update.message, mac)
 
@@ -1279,27 +1304,6 @@ async def state_change_notifier(context: ContextTypes.DEFAULT_TYPE):
         save_json(STATE_CACHE_FILE, cache)
 
 
-async def unknown_notifier(context: ContextTypes.DEFAULT_TYPE):
-    if emergency_active():
-        return
-
-    devices = load_json(PENDING_FILE, [])
-    notified = set(load_json(NOTIFIED_FILE, []))
-    auth = set(authorized_dict())
-    changed = False
-
-    for dev in devices:
-        mac = normalize_mac(dev.get("mac"))
-        if not mac or mac in auth or mac in notified:
-            continue
-        await send_new_device(ALLOWED_CHAT_ID, context, dev)
-        notified.add(mac)
-        changed = True
-
-    if changed:
-        save_json(NOTIFIED_FILE, sorted(notified))
-
-
 def main():
     if not BOT_TOKEN:
         raise RuntimeError("TELEGRAM_BOT_TOKEN mancante")
@@ -1315,10 +1319,9 @@ def main():
     app.add_handler(CommandHandler("menu", menu))
     app.add_handler(CallbackQueryHandler(callback))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_input))
-    app.job_queue.run_repeating(unknown_notifier, interval=15, first=5)
-    # Le notifiche operative online/offline sono centralizzate nel
-    # Sentinel Event Monitor. Il bot conserva comandi, menu, WoL,
-    # nuovi dispositivi e gestione accesso Internet.
+    # V2 Alpha3: Event Monitor e' l'unica autorita' per apertura/chiusura
+    # e notifiche autonome di device.discovered. Il bot espone soltanto
+    # azioni interattive via Sentinel API; non polla il pending per notificare.
 
     EVENT_STORE.record(
         event_type="service.started",
@@ -1330,10 +1333,10 @@ def main():
         new_state="RUNNING",
         lifecycle_status="instant",
         notification_policy="silent",
-        details={"version": "4.8.0"},
+        details={"version": "5.1.0-alpha1"},
     )
     print(
-        "Sentinel Notifier v4.8.0 avviato - "
+        "Sentinel Notifier v5.1.0-alpha1 avviato - "
         "comandi Telegram + FCM interattivo; notifiche operative centralizzate"
     )
     app.run_polling(drop_pending_updates=False)

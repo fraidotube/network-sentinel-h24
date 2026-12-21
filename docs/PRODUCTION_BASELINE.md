@@ -1,0 +1,62 @@
+# Baseline V2 dei sorgenti di produzione
+
+Rilevazione: 20 dicembre 2026. Branch di lavoro: `develop/v2`. Base V1 congelata: commit `f702b734e9f662f84e2b37026de09a5412e60527`, tag `v1.0.0`.
+
+## Ambito e provenienza
+
+I 59 file `services/*` elencati in [BASELINE_MANIFEST.sha256](BASELINE_MANIFEST.sha256) provengono dalle directory applicative `/share/Container/sentinel-*` del NAS di produzione. Ogni file e' stato trasferito individualmente in uno staging temporaneo esterno a Git; lo SHA-256 locale ha coinciso con quello sul NAS misurato prima e dopo il trasferimento. Tutti i 48 file della allow-list incorporati nelle immagini applicative sono stati confrontati con l'immagine che li esegue e sono risultati identici. Gli altri 11 file sono otto Dockerfile e tre `VERSION`, non copiati nelle immagini.
+
+Nel repository, 35 dei 59 file hanno richiesto copia e 24 erano gia' identici. Nessun file preesistente e' stato eliminato. Il manifest conserva gli hash esatti e il percorso relativo di ogni sorgente; per i file `services/*`, il percorso NAS si ottiene sostituendo il prefisso `services/` con `/share/Container/`.
+
+La prima ricostruzione Android dal backup locale Alpha3 conteneva `2.0.0+93`. In seguito `app/lib/main.dart`, `app/pubspec.yaml` e il nuovo `app/assets/fraido/fry_sniffing.png` sono stati importati dal progetto Flutter originale `2.0.0+94`, con SHA-256 verificati prima e dopo. Le configurazioni Firebase equivalenti sono state conservate. Il telefono ha dichiarato `versionName=2.0.0`, `versionCode=94`; l'identita' binaria dell'APK installato rispetto ai sorgenti non e' stata verificata. La correzione locale del solo test storico e' distinta dai sorgenti importati. Vedere [ANDROID_BASELINE.md](ANDROID_BASELINE.md).
+
+## Immagini osservate in esecuzione
+
+| Container | Tag osservato | ID immagine Docker |
+| --- | --- | --- |
+| sentinel-api | `network-sentinel-api:v7.1-alpha1` | `sha256:d73a120942877e866f0775c97adbb0d0a113570f720894d78fb8d573ddd7fe96` |
+| sentinel-web-panel | `network-sentinel-web-panel:v0.19.0-alpha1` | `sha256:3f3774dff5f51f10dfe44dc1ccde085ada14a6dd99726fe396a9fd5c2fff31ce` |
+| sentinel-security-collector | `network-sentinel-security-collector:v1.1.0-alpha1` | `sha256:9e52b287a6cfb53224fba58d56c8b69ba586fe40f7e5c139376ecf85fa4370dc` |
+| sentinel-security-sensor | `jasonish/suricata:8.0.6` | `sha256:263ecdb249036141c6e0dcf980fb8403b8aada24bb8525084ae9d87372f143ba` |
+| sentinel-telegram-bot | `network-sentinel-telegram-bot:v5.1.0-alpha1` | `sha256:5c2be21778c41856f7b42cb46cbc88fa7eab46825facdf79ae1ff381cdd3c76b` |
+| sentinel-event-monitor | `network-sentinel-event-monitor:v2.0.0-alpha3` | `sha256:48078b0afcb04216b76cf68c1837ce4cc56d3b4c82b813f8a951ecf27c923e6c` |
+| sentinel-fritz-influx | `sentinel-fritz-influx:v4.8.0` | `sha256:018f95cf37facfb960e9bfd7072c869daa1d712be677cab5d36d0ea4e3149e88` |
+| sentinel-maintenance | `network-sentinel-maintenance:v1.1.1` | `sha256:cc3b5aab0410f3792719188552c1cef9cc13461dd343bda3fe8465f43c3b00ab` |
+| sentinel-reachability | `network-sentinel-reachability:v1.0.1` | `sha256:ce4db5f8a8f0640fcee7149e0cdc8e813c0b2b9c05966a765fd80e51ea392419` |
+| sentinel-kuma-bridge | `network-sentinel-kuma-bridge:v1.3.0` | `sha256:587cd28fa38db52418dff74c5a9c80598ea3c0d26892a9bfcaabcf9b2e0dd474` |
+| sentinel-telegraf | `telegraf:1.36` | `sha256:182718f79b28d38721759f0da0bb2afffa6a52f6176e4b4f1a30581e910b8d80` |
+| sentinel-heartbeat | `alpine:3.22` | `sha256:b66e0ce64844f5c6435b0c4bfd965558199ab0f53270846861c979cb1ac29365` |
+| sentinel-grafana | `grafana/grafana:latest` | `sha256:7ddecc39af95ea6fdf105c8995bb9adfbeb39865311db132399abce9dda59abf` |
+| sentinel-uptime-kuma | `louislam/uptime-kuma:1` | `sha256:f48d816cb7460cd3b7bb15ed393968b0ae0da4c690443b778b6a5db6b09f527e` |
+| sentinel-influxdb | `influxdb:2` | `sha256:cc03bd8164f0515b80d096355e8c0eb6ade1e3dd488b681cd0dc9d85aaf643d4` |
+
+
+## Aggiornamento Event Monitor (21/12/2026)
+
+Alpha3 e' stata distribuita ricostruendo e ricreando il solo container Event Monitor. Il container e' rimasto stabile per quattro cicli consecutivi (`restart=0`); log e API espongono `2.0.0-alpha3`, kuma:8 e' UP, attention-summary e stato operativo API sono `up` e senza attenzione attiva.
+
+Il backup SQLite pre-deploy, creato tramite online backup, ha superato `integrity_check`. #3085 e #3126 sono rimasti invariati durante il deploy. La durata `175848` secondi registrata prima da Alpha2 per #3085 non dimostra continuita' DOWN e resta non attendibile; gli eventi non sono stati alterati.
+
+Gli hash dei tre file Alpha3 del servizio nel manifest corrispondono ai file verificati nel build context e nell'immagine distribuita.
+
+## Differenze rispetto alla V1
+
+La V1 locale e' la base del branch, non una rappresentazione dell'attuale runtime. Fra i 62 file del manifest, confrontati come oggetti Git con `f702b73`, 43 sono identici, 12 sono cambiati e sette non esistevano. API, Web Panel, Event Monitor, Telegram Bot e Android hanno sorgenti cambiati. Il Security Collector e il template Web `security.html` mancavano. FRITZ Collector, Maintenance, Reachability e Kuma Bridge conservano file gia' identici alla produzione. Dei 34 file applicativi confrontabili nel backup locale V2 alpha3, 28 sono identici e sei differiscono: API `app.py`, Event Monitor `event_monitor.py`, Web Panel `app.py`, `VERSION`, `device_detail.html` e `_shell_top.html`.
+
+## Configurazione e limiti
+
+Per la pubblicazione, il fallback `SECURITY_HOME_NET` nel sorgente Security Sensor e' stato sostituito con la rete riservata alla documentazione `192.0.2.0/24`; in produzione la variabile era impostata esplicitamente nell'ambiente del container. Il comportamento runtime non e' stato modificato. Il manifest aggiornato riflette l'hash del sorgente sanitizzato, non quello raccolto originariamente dal NAS.
+
+`config/docker-compose.v2.example.yml` e `config/sentinel-v2.env.example` sono template pubblicabili ricostruiti dalla Compose V1 locale e dalla struttura osservata nel runtime/Compose NAS. Non sono copie della configurazione operativa. `config/telegraf/telegraf.conf.env` rimane il template Telegraf disponibile; la configurazione Telegraf attiva ha hash diverso. Il sensore Suricata usa configurazione e stato in volumi e regole sul NAS, che non sono stati importati. I file di dati, database, log, credenziali, chiavi e certificati non fanno parte di questa baseline Git.
+
+Prima dell'importazione e' stata eseguita una ricerca mirata di chiavi private, assegnazioni letterali di credenziali, indirizzi email e indirizzi IP nei sorgenti trasferiti. Non sono emersi chiavi private, credenziali letterali o email; alcuni file contengono valori LAN predefiniti e riferimenti alla topologia domestica, gia' presenti in parte nella V1. La scansione non equivale a una garanzia assoluta: vedere [BASELINE_GAPS.md](BASELINE_GAPS.md) prima di pubblicare il branch.
+
+## Validazione locale e letture del runtime
+
+- 62 hash nel manifest verificati contro i file locali; 48 file incorporati nelle immagini confrontati con SHA-256 runtime.
+- Parsing AST Python riuscito per i 13 moduli importati, tramite gli interpreti delle immagini, senza generare bytecode.
+- Nove riferimenti a build context nel template Compose risolvono a directory con Dockerfile; 25 sorgenti `COPY` esistono; tutte le 64 variabili interpolate sono presenti nell'esempio `.env`.
+- `docker compose -f - config --quiet --no-interpolate` sul template V2 e' riuscito tramite stdin, senza avviare servizi. La risoluzione di valori reali non e' stata testata.
+- Il template Telegraf locale e' stato analizzato con il parser TOML (`tomllib`) tramite stdin; non e' stato eseguito un test di raccolta SNMP o scrittura InfluxDB.
+- Dopo l'importazione Android `+94`, `flutter pub get`, `flutter test` e una build APK debug pulita sono riusciti. `flutter analyze` non riporta errori, ma termina con 31 warning o informazioni nel codice applicativo. La firma dell'APK debug coincide con quella dell'app installata. Il test locale e la configurazione Kotlin del progetto sono modifiche separate dai sorgenti recuperati; vedere [ANDROID_DEVELOPMENT.md](ANDROID_DEVELOPMENT.md).
+- Scansione mirata di 66 file candidati a Git: nessun hit per chiavi private, pattern comuni di token, credenziali negli URL o indirizzi email. Quattro file di sorgente contengono il nome NAS e uno un'etichetta di ubicazione.

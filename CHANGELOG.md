@@ -1,5 +1,12 @@
 ﻿# Changelog
 
+## V2 - 21/12/2026
+
+### Event Monitor 2.0.0-alpha3
+- Deploy del solo Event Monitor completato e validato per quattro cicli consecutivi; API operativa, kuma:8 UP e nessun nuovo incidente di servizio o evento RESTORED attribuibile al monitor.
+- Backup SQLite online verificato integro prima del deploy. #3085 e #3126 sono rimasti invariati.
+- La durata `175848` secondi registrata da Alpha2 per #3085 resta storicamente non attendibile: la continuità DOWN non è dimostrata e il record non è stato alterato.
+
 ## V1 Frozen — 08/08/2026
 
 ### Core

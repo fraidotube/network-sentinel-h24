@@ -18,7 +18,7 @@ const Color kNsBg = Color(0xFF07132C);
 const Color kNsBg2 = Color(0xFF07132C);
 const Color kNsCard = Color(0xFF10203A);
 const Color kNsCardAlt = Color(0xFF162643);
-const String kSentinelAppVersion = '1.0.0+90';
+const String kSentinelAppVersion = '2.0.0+93';
 
 const Color kNsAccent = Color(0xFF59E5A5);
 const Color kNsAccentSoft = Color(0xFF7FE8B8);
@@ -1569,6 +1569,11 @@ class _SentinelHomePageState extends State<SentinelHomePage> with WidgetsBinding
                 selectedIcon: Icon(Icons.lan),
                 label: 'Rete',
               ),
+              const NavigationDestination(
+                icon: Icon(Icons.security_outlined),
+                selectedIcon: Icon(Icons.security),
+                label: 'Sicurezza',
+              ),
               NavigationDestination(
                 icon: _EventNavIcon(
                   icon: Icons.receipt_long_outlined,
@@ -1666,6 +1671,10 @@ class _SentinelHomePageState extends State<SentinelHomePage> with WidgetsBinding
             apiKey: apiKey,
           ),
         3 => _NetworkMonitoringPage(
+            apiUrl: apiUrl,
+            apiKey: apiKey,
+          ),
+        4 => _SecurityTrafficPage(
             apiUrl: apiUrl,
             apiKey: apiKey,
           ),
@@ -2688,7 +2697,7 @@ class _DiagnosticCount extends StatelessWidget {
   }
 }
 
-enum _DeviceFilter { all, online, offline }
+enum _DeviceFilter { all, pending, registered, ignored, online, offline }
 
 class _DevicesPage extends StatefulWidget {
   const _DevicesPage({
@@ -2739,9 +2748,14 @@ class _DevicesPageState extends State<_DevicesPage> {
             return false;
           }
           final online = device['online'] == true;
+          final discoveryStatus = device['discovery_status']?.toString() ??
+              (device['registered'] == true ? 'registered' : 'pending');
 
           final matchesFilter = switch (filter) {
             _DeviceFilter.all => true,
+            _DeviceFilter.pending => discoveryStatus == 'pending',
+            _DeviceFilter.registered => discoveryStatus == 'registered',
+            _DeviceFilter.ignored => discoveryStatus == 'ignored',
             _DeviceFilter.online => online,
             _DeviceFilter.offline => !online,
           };
@@ -2820,6 +2834,36 @@ class _DevicesPageState extends State<_DevicesPage> {
               ),
               const SizedBox(width: 8),
               ChoiceChip(
+                label: const Text('Da registrare'),
+                selected: filter == _DeviceFilter.pending,
+                onSelected: (_) {
+                  setState(() {
+                    filter = _DeviceFilter.pending;
+                  });
+                },
+              ),
+              const SizedBox(width: 8),
+              ChoiceChip(
+                label: const Text('Registrati'),
+                selected: filter == _DeviceFilter.registered,
+                onSelected: (_) {
+                  setState(() {
+                    filter = _DeviceFilter.registered;
+                  });
+                },
+              ),
+              const SizedBox(width: 8),
+              ChoiceChip(
+                label: const Text('Ignorati'),
+                selected: filter == _DeviceFilter.ignored,
+                onSelected: (_) {
+                  setState(() {
+                    filter = _DeviceFilter.ignored;
+                  });
+                },
+              ),
+              const SizedBox(width: 8),
+              ChoiceChip(
                 label: const Text('Online'),
                 selected: filter == _DeviceFilter.online,
                 onSelected: (_) {
@@ -2884,6 +2928,303 @@ class _DevicesPageState extends State<_DevicesPage> {
             ),
           ),
       ],
+    );
+  }
+}
+
+
+class _SecurityTrafficPage extends StatefulWidget {
+  const _SecurityTrafficPage({
+    required this.apiUrl,
+    required this.apiKey,
+  });
+
+  final String apiUrl;
+  final String apiKey;
+
+  @override
+  State<_SecurityTrafficPage> createState() => _SecurityTrafficPageState();
+}
+
+class _SecurityTrafficPageState extends State<_SecurityTrafficPage> {
+  bool loading = true;
+  String? errorMessage;
+  Map<String, dynamic>? snapshot;
+
+  Map<String, String> get headers => <String, String>{
+        'X-API-Key': widget.apiKey,
+        'Accept': 'application/json',
+      };
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (!mounted) return;
+    setState(() {
+      loading = true;
+      errorMessage = null;
+    });
+    try {
+      final response = await http
+          .get(
+            Uri.parse('${widget.apiUrl}/api/v1/security/summary'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) {
+        throw Exception('HTTP ${response.statusCode}: ${response.body}');
+      }
+      final data = jsonDecode(response.body);
+      if (data is! Map<String, dynamic>) {
+        throw Exception('Risposta Security Sensor non valida');
+      }
+      if (!mounted) return;
+      setState(() {
+        snapshot = data;
+        loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        loading = false;
+        errorMessage = error.toString();
+      });
+    }
+  }
+
+  String _bytes(dynamic value) {
+    final n = value is num ? value.toDouble() : double.tryParse('$value') ?? 0;
+    if (n >= 1024 * 1024 * 1024) return '${(n / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+    if (n >= 1024 * 1024) return '${(n / (1024 * 1024)).toStringAsFixed(1)} MB';
+    if (n >= 1024) return '${(n / 1024).toStringAsFixed(1)} KB';
+    return '${n.toInt()} B';
+  }
+
+  Widget _metric(String label, String value, {IconData? icon}) {
+    return SizedBox(
+      width: 160,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 20, color: kNsAccent),
+                const SizedBox(height: 8),
+              ],
+              Text(label, style: const TextStyle(color: Colors.white70)),
+              const SizedBox(height: 5),
+              Text(
+                value,
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (loading) return const Center(child: CircularProgressIndicator());
+    if (errorMessage != null) {
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                children: [
+                  const Icon(Icons.security_outlined, size: 44),
+                  const SizedBox(height: 10),
+                  const Text('Security Sensor non disponibile'),
+                  const SizedBox(height: 8),
+                  Text(errorMessage!, textAlign: TextAlign.center),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: _load,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('RIPROVA'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    final data = snapshot ?? <String, dynamic>{};
+    final available = data['available'] == true;
+    final summary = data['summary'] is Map<String, dynamic>
+        ? data['summary'] as Map<String, dynamic>
+        : <String, dynamic>{};
+    final sensor = data['sensor'] is Map<String, dynamic>
+        ? data['sensor'] as Map<String, dynamic>
+        : <String, dynamic>{};
+    final ti = data['threat_intelligence'] is Map<String, dynamic>
+        ? data['threat_intelligence'] as Map<String, dynamic>
+        : <String, dynamic>{};
+    final urlhaus = ti['urlhaus'] is Map<String, dynamic>
+        ? ti['urlhaus'] as Map<String, dynamic>
+        : <String, dynamic>{};
+    final devices = (data['devices'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    final alerts = (data['recent_alerts'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .take(12)
+        .toList();
+    final iocs = (data['recent_threat_intel'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .take(10)
+        .toList();
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 105,
+                    height: 105,
+                    child: Image.asset(
+                      'assets/fraido/fry_sniffing.png',
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Sicurezza rete',
+                          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          available
+                              ? 'Analisi passiva del traffico mirror attiva.'
+                              : 'Telemetria del Security Sensor non ancora disponibile.',
+                          style: const TextStyle(color: Colors.white70),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Finestra: ${data['window_hours'] ?? '—'} h · Collector ${data['version'] ?? '—'}',
+                          style: const TextStyle(fontSize: 12, color: Colors.white54),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _metric('IDS utili', '${summary['alerts'] ?? 0}', icon: Icons.gpp_maybe_outlined),
+              _metric('IOC URLhaus', '${summary['threat_intel_hits'] ?? 0}', icon: Icons.warning_amber_outlined),
+              _metric('Dispositivi', '${summary['devices_observed'] ?? 0}', icon: Icons.devices_other_outlined),
+              _metric('Destinazioni', '${summary['unique_destinations'] ?? 0}', icon: Icons.public),
+              _metric('DNS', '${summary['dns_queries'] ?? 0}', icon: Icons.dns_outlined),
+              _metric('TLS', '${summary['tls_sessions'] ?? 0}', icon: Icons.lock_outline),
+              _metric('Upload', _bytes(summary['bytes_out']), icon: Icons.upload_outlined),
+              _metric('Download', _bytes(summary['bytes_in']), icon: Icons.download_outlined),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              leading: Icon(
+                urlhaus['available'] == true ? Icons.verified_user_outlined : Icons.cloud_off_outlined,
+              ),
+              title: const Text('Threat Intelligence · URLhaus'),
+              subtitle: Text(
+                urlhaus['available'] == true
+                    ? '${urlhaus['domain_indicators'] ?? 0} domini IOC · ${urlhaus['ip_indicators'] ?? 0} IP IOC'
+                    : 'Feed non disponibile; ET Open continua a funzionare.',
+              ),
+              trailing: Text('${summary['threat_intel_unique'] ?? 0} match'),
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.sensors_outlined),
+              title: const Text('Stato sensore'),
+              subtitle: Text(
+                'EVE ${sensor['eve_present'] == true ? 'attivo' : 'non disponibile'} · parser error ${sensor['parser_errors'] ?? 0}',
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text('Per dispositivo', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          ...devices.take(12).map((d) => Card(
+                child: ListTile(
+                  leading: const Icon(Icons.devices_other),
+                  title: Text('${d['name'] ?? d['ip'] ?? 'Dispositivo'}'),
+                  subtitle: Text(
+                    '${d['ip'] ?? '—'} · IDS ${d['alerts'] ?? 0} · IOC ${d['threat_intel_hits'] ?? 0} · Dest. ${d['unique_destinations'] ?? 0}',
+                  ),
+                  trailing: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text('↑ ${_bytes(d['bytes_out'])}', style: const TextStyle(fontSize: 12)),
+                      Text('↓ ${_bytes(d['bytes_in'])}', style: const TextStyle(fontSize: 12)),
+                    ],
+                  ),
+                ),
+              )),
+          const SizedBox(height: 12),
+          const Text('Segnali IDS recenti', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          if (alerts.isEmpty)
+            const Card(child: ListTile(title: Text('Nessun segnale IDS utile nella finestra osservata.')))
+          else
+            ...alerts.map((a) => Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.shield_outlined),
+                    title: Text('${a['signature'] ?? 'Alert Suricata'}'),
+                    subtitle: Text(
+                      '${a['device_name'] ?? a['device_ip'] ?? 'Dispositivo'} → ${a['remote_ip'] ?? '—'}\n${a['category'] ?? '—'}',
+                    ),
+                    isThreeLine: true,
+                  ),
+                )),
+          const SizedBox(height: 12),
+          const Text('IOC osservati', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          if (iocs.isEmpty)
+            const Card(child: ListTile(title: Text('Nessun IOC URLhaus osservato.')))
+          else
+            ...iocs.map((h) => Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.report_problem_outlined),
+                    title: Text('${h['indicator'] ?? 'IOC'}'),
+                    subtitle: Text(
+                      '${h['device_name'] ?? h['device_ip'] ?? 'Dispositivo'} → ${h['remote_ip'] ?? '—'}',
+                    ),
+                  ),
+                )),
+        ],
+      ),
     );
   }
 }
@@ -3901,6 +4242,10 @@ class _NetworkMonitoringPageState
                             value: 'downlink',
                             child: Text('Collegamento a apparato a valle'),
                           ),
+                          DropdownMenuItem(
+                            value: 'sensor',
+                            child: Text('Security Sensor / Mirror'),
+                          ),
                         ],
                         onChanged: (value) {
                           if (value == null) return;
@@ -3915,16 +4260,37 @@ class _NetworkMonitoringPageState
                               selectedDeviceId = null;
                               selectedDownstreamId = null;
                               selectedUpstreamId = null;
+                            } else if (value == 'sensor') {
+                              // Destinazione SPAN/mirror: nessun endpoint viene
+                              // associato ai MAC osservati nel traffico duplicato.
+                              enabled = true;
+                              monitorLink = true;
+                              expectedUp = true;
+                              alertErrors = false;
+                              alertDiscards = false;
+                              attachmentMode = 'none';
+                              selectedDeviceId = null;
+                              selectedDownstreamId = null;
+                              selectedUpstreamId = null;
                             }
                           });
                         },
                       ),
+                      if (role == 'sensor') ...[
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Modalità passiva SPAN/mirror: la porta non rappresenta '
+                          'un dispositivo LAN e non associa automaticamente i MAC '
+                          'osservati. Viene controllato soltanto il link fisico.',
+                        ),
+                      ],
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Porta attiva'),
                         value: enabled,
-                        onChanged: (value) =>
-                            setDialogState(() => enabled = value),
+                        onChanged: role == 'sensor'
+                            ? null
+                            : (value) => setDialogState(() => enabled = value),
                       ),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
@@ -3935,7 +4301,8 @@ class _NetworkMonitoringPageState
                         value: monitorLink,
                         onChanged: enabled &&
                                 role != 'free' &&
-                                role != 'ignored'
+                                role != 'ignored' &&
+                                role != 'sensor'
                             ? (value) => setDialogState(() {
                                   monitorLink = value;
                                   if (!value) expectedUp = false;
@@ -3946,7 +4313,7 @@ class _NetworkMonitoringPageState
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Link normalmente attivo'),
                         value: expectedUp,
-                        onChanged: monitorLink
+                        onChanged: monitorLink && role != 'sensor'
                             ? (value) =>
                                 setDialogState(() => expectedUp = value)
                             : null,
@@ -3957,7 +4324,8 @@ class _NetworkMonitoringPageState
                         value: alertErrors,
                         onChanged: enabled &&
                                 role != 'free' &&
-                                role != 'ignored'
+                                role != 'ignored' &&
+                                role != 'sensor'
                             ? (value) =>
                                 setDialogState(() => alertErrors = value)
                             : null,
@@ -3992,7 +4360,8 @@ class _NetworkMonitoringPageState
                         value: alertDiscards,
                         onChanged: enabled &&
                                 role != 'free' &&
-                                role != 'ignored'
+                                role != 'ignored' &&
+                                role != 'sensor'
                             ? (value) => setDialogState(
                                   () => alertDiscards = value,
                                 )
@@ -4385,7 +4754,10 @@ class _NetworkTopologyOverviewState extends State<_NetworkTopologyOverview> {
       if (!mounted) return;
       setState(() {
         topology = topologyData;
-        devices = rawDevices.whereType<Map<String, dynamic>>().toList();
+        devices = rawDevices
+            .whereType<Map<String, dynamic>>()
+            .where((item) => item['registered'] == true)
+            .toList();
         loading = false;
       });
     } catch (exception) {
@@ -7542,6 +7914,13 @@ class _DeviceCompactCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final online = device['online'] == true;
     final registered = device['registered'] == true;
+    final discoveryStatus = device['discovery_status']?.toString() ??
+        (registered ? 'registered' : 'pending');
+    final onboardingLabel = switch (discoveryStatus) {
+      'registered' => 'registrato',
+      'ignored' => 'ignorato',
+      _ => 'da registrare',
+    };
     final wakeOnLan = device['wake_on_lan'] == true;
     final finalStatus = device['final_status']?.toString() ?? 'PENDING';
     final discordant = device['discordant'] == true;
@@ -7589,7 +7968,11 @@ class _DeviceCompactCard extends StatelessWidget {
                   Positioned(
                     right: -4,
                     bottom: -4,
-                    child: _StatusIndicator(active: online, size: 15),
+                    child: _DeviceOperationalIndicator(
+                      registered: registered,
+                      online: online,
+                      size: 15,
+                    ),
                   ),
                 ],
               ),
@@ -7611,7 +7994,7 @@ class _DeviceCompactCard extends StatelessWidget {
                           device['category']?.toString() ?? 'other',
                         ),
                         _friendlyReachabilityStatus(finalStatus),
-                        registered ? 'registrato' : 'sconosciuto',
+                        onboardingLabel,
                       ].join(' · '),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
@@ -8019,6 +8402,52 @@ class _DeviceDetailPageState extends State<_DeviceDetailPage> {
         registration,
       ),
       'Dispositivo e controlli registrati.',
+    );
+  }
+
+  Future<void> _ignoreDevice() async {
+    final mac = device['mac'].toString();
+    final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Ignora dispositivo'),
+            content: const Text(
+              'Il dispositivo resterà conosciuto ma ignorato: nessuna nuova discovery, nessun impatto sullo stato generale e nessuna modifica automatica della topologia.',
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('ANNULLA')),
+              FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('CONFERMA')),
+            ],
+          ),
+        ) ??
+        false;
+    if (!confirmed) return;
+    await _runAction(
+      () => _post('/api/v1/devices/$mac/ignore', const {}),
+      'Dispositivo ignorato.',
+    );
+  }
+
+  Future<void> _restorePending() async {
+    final mac = device['mac'].toString();
+    final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Ripristina dispositivo'),
+            content: const Text(
+              'Il dispositivo tornerà tra quelli da registrare e potrà generare una nuova discovery gestita dall’Event Monitor.',
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('ANNULLA')),
+              FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('RIPRISTINA')),
+            ],
+          ),
+        ) ??
+        false;
+    if (!confirmed) return;
+    await _runAction(
+      () => _post('/api/v1/devices/$mac/restore-pending', const {}),
+      'Dispositivo ripristinato tra quelli da registrare.',
     );
   }
 
@@ -8607,6 +9036,13 @@ class _DeviceDetailPageState extends State<_DeviceDetailPage> {
   Widget build(BuildContext context) {
     final online = device['ping_reachable'] == true;
     final registered = device['registered'] == true;
+    final discoveryStatus = device['discovery_status']?.toString() ??
+        (registered ? 'registered' : 'pending');
+    final onboardingLabel = switch (discoveryStatus) {
+      'registered' => 'Dispositivo registrato',
+      'ignored' => 'Dispositivo ignorato',
+      _ => 'Dispositivo da registrare',
+    };
     final wakeOnLan = device['wake_on_lan'] == true;
     final finalStatus = device['final_status']?.toString() ?? 'PENDING';
     final fritzActive = device['fritz_active'] == true;
@@ -8635,21 +9071,27 @@ class _DeviceDetailPageState extends State<_DeviceDetailPage> {
                 _SectionCard(
                   child: Row(
                     children: [
-                      _StatusIndicator(active: online, size: 42),
+                      _DeviceOperationalIndicator(
+                        registered: registered,
+                        online: online,
+                        size: 42,
+                      ),
                       const SizedBox(width: 16),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              online ? 'Online' : 'Offline',
+                              registered
+                                  ? (online ? 'Online' : 'Offline')
+                                  : (discoveryStatus == 'ignored'
+                                      ? 'Ignorato'
+                                      : 'Da registrare'),
                               style: Theme.of(context).textTheme.titleLarge,
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              registered
-                                  ? 'Dispositivo registrato'
-                                  : 'Dispositivo sconosciuto',
+                              onboardingLabel,
                             ),
                           ],
                         ),
@@ -8881,13 +9323,25 @@ class _DeviceDetailPageState extends State<_DeviceDetailPage> {
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                       const SizedBox(height: 14),
-                      if (!registered)
+                      if (discoveryStatus == 'pending') ...[
                         FilledButton.icon(
                           onPressed: actionInProgress ? null : _register,
                           icon: const Icon(Icons.person_add_alt_1),
                           label: const Text('REGISTRA DISPOSITIVO'),
-                        )
-                      else ...[
+                        ),
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: actionInProgress ? null : _ignoreDevice,
+                          icon: const Icon(Icons.visibility_off_outlined),
+                          label: const Text('IGNORA DISPOSITIVO'),
+                        ),
+                      ] else if (discoveryStatus == 'ignored') ...[
+                        FilledButton.icon(
+                          onPressed: actionInProgress ? null : _restorePending,
+                          icon: const Icon(Icons.restore),
+                          label: const Text('RIPRISTINA COME DA REGISTRARE'),
+                        ),
+                      ] else ...[
                         OutlinedButton.icon(
                           onPressed: actionInProgress
                               ? null
@@ -13461,6 +13915,41 @@ class _SectionCard extends StatelessWidget {
       child: Padding(
         padding: padding,
         child: child,
+      ),
+    );
+  }
+}
+
+class _DeviceOperationalIndicator extends StatelessWidget {
+  const _DeviceOperationalIndicator({
+    required this.registered,
+    required this.online,
+    required this.size,
+  });
+
+  final bool registered;
+  final bool online;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    if (registered) {
+      return _StatusIndicator(active: online, size: size);
+    }
+
+    const color = Colors.blueGrey;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.15),
+        shape: BoxShape.circle,
+        border: Border.all(color: color, width: 2),
+      ),
+      child: Icon(
+        Icons.more_horiz,
+        size: size * 0.58,
+        color: color,
       ),
     );
   }
