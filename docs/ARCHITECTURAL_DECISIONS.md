@@ -45,3 +45,11 @@ All'avvio, il Collector ricostruisce la copertura visibile dello snapshot dalla 
 ## ADR-09 — Root portabili per l'installazione V2
 
 Il template separa `SENTINEL_REPO_ROOT` (sorgenti/build context), `SENTINEL_HOST_ROOT` (dati persistenti) e `SENTINEL_CONFIG_ROOT` (secret e configurazioni private). Maintenance riceve i tre path esplicitamente e i suoi script di backup li riusano; configurazione reale e archivi restano fuori da Git. I path sono POSIX e devono essere preparati con permessi mirati. Il template non sostituisce configurazione completa Telegraf/Suricata, regole o provisioning esterno; vedere [V2_INSTALLATION](V2_INSTALLATION.md).
+
+## ADR-10 - Topologia interattiva e provenienza dei binding
+
+`network_topology.json`, gestito dalla Sentinel API, resta l'unica fonte autorevole. Il Web Panel visualizza quel grafo, la telemetria SNMP gia' esposta dall'API e i dispositivi registrati; una modifica manuale passa dagli endpoint di binding esistenti, con sessione/CSRF, conferma esplicita, controllo del target e audit. Un target occupato o una porta non `access` non viene sovrascritta.
+
+I binding portano `assignment_source`: `manual`, `automatic`, `suggested` o `unknown`. Le associazioni storiche prive del campo si presentano come `unknown`; i round-trip dei client precedenti preservano la provenienza dei binding invariati. L'interfaccia attribuisce `manual` soltanto dopo conferma esplicita. Non c'e' discovery automatica in questa release: Reachability fornisce un campo interfaccia ma non l'AP associato; Telegraf raccoglie righe FDB, ma l'API non le espone e la relazione bridge-port/porta fisica e la semantica aging non sono validate. Questi dati non autorizzano auto-binding. Nessun suggerimento viene generato.
+
+La provenienza e' metadato di configurazione, non prova del link fisico o dello stato online. L'assenza del dato resta sconosciuta. Android resta invariato e continua a consumare la stessa topologia API.

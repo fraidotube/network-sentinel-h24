@@ -62,3 +62,13 @@
 - CORE FROZEN.
 - APP FEATURE FROZEN.
 - Prossimo sviluppo: Web Panel amministrativo.
+
+## Interactive Network Topology - deploy V2
+
+- API `7.1-alpha3`: aggiunta provenance persistente dei binding; dati preesistenti `unknown`, round-trip client precedenti preservati; association manuale confermata. Porte SPAN/sensor e ruoli non-access protetti.
+- Web Panel `0.20.0-alpha1`: mappa SVG con selezione, dettagli, zoom/pan, stato porte SNMP, dispositivi registrati non assegnati e drag/drop con conferma; API canonica invariata come autorita'.
+- Test: API 9/9 (7 regressioni topologiche), Web 5/5, test DOM Node e Chrome grafico con fixture isolata (zoom, pan, selezione, drag/drop, conferma, storage error, reload, porte riservate) superati.
+- Runtime: API `7.1-alpha3`, Web Panel `0.20.0-alpha1`; health e API GET 200, componenti operativi `up`, attenzione attiva 0, topologia pre/post identica. Backup e rollback disponibili; nessun altro container ricreato.
+- Immagini: API `sha256:c30cf62e5b8e801b97b48f92e8a120a43b784c0554eba4a2b5eea142e8495eee`; Web `sha256:17ae607364384a627d92e92fccfd17d265ec899c3ba14a132bd7ebb7618fd348`.
+- Hash dei sorgenti e documentazione del delta: [TOPOLOGY_RELEASE_MANIFEST](docs/TOPOLOGY_RELEASE_MANIFEST.sha256).
+- Nessun auto-binding Wi-Fi/LAN: FDB non e' esposta dall'API e non e' validata la mappatura; il dato Reachability non identifica l'AP.

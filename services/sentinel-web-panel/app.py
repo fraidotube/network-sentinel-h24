@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 SERVICE_NAME = "sentinel-web-panel"
-VERSION = "0.19.0-alpha1"
+VERSION = "0.20.0-alpha1"
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("WEB_DATA_DIR", "/data")).resolve()
 DB_PATH = DATA_DIR / "web_panel.db"
@@ -729,17 +729,18 @@ async def monitoring_page(request: Request):
 
 
 @app.get("/network", response_class=HTMLResponse)
-async def network_page(request: Request, rollback: str = ""):
+async def network_page(request: Request, rollback: str = "", assignment: str = ""):
     session = require_page_session(request)
     if isinstance(session, RedirectResponse):
         return session
-    topology_r, metrics_r, summary_r, attention_r, readiness_r, history_r = await _gather(
+    topology_r, metrics_r, summary_r, attention_r, readiness_r, history_r, devices_r = await _gather(
         ("/api/v1/network-topology", True),
         ("/api/v1/metrics/network?range=6h", True),
         ("/api/v1/summary", True),
         ("/api/v1/event-log/attention-summary", True),
         ("/api/v1/core-readiness", True),
         ("/api/v1/network-topology/history", True),
+        ("/api/v1/devices", True),
     )
     topology = topology_r.get("data") if topology_r.get("available") and isinstance(topology_r.get("data"), dict) else None
     metrics = metrics_r.get("data") if metrics_r.get("available") and isinstance(metrics_r.get("data"), dict) else None
@@ -747,6 +748,9 @@ async def network_page(request: Request, rollback: str = ""):
     attention = attention_r.get("data") if isinstance(attention_r.get("data"), dict) else None
     readiness = readiness_r.get("data") if isinstance(readiness_r.get("data"), dict) else None
     history = history_r.get("data") if history_r.get("available") and isinstance(history_r.get("data"), list) else []
+    devices_raw = devices_r.get("data") if devices_r.get("available") and isinstance(devices_r.get("data"), list) else []
+    devices = topology_device_views(devices_raw)
+    unassigned_devices = [item for item in devices if item["attachment_type"] == "none"]
     mode = visual_mode(summary, attention)
     nodes = topology.get("nodes", []) if isinstance(topology, dict) and isinstance(topology.get("nodes"), list) else []
     links = topology.get("links", []) if isinstance(topology, dict) and isinstance(topology.get("links"), list) else []
@@ -759,10 +763,144 @@ async def network_page(request: Request, rollback: str = ""):
         nodes=nodes, links=links, port_assignments=port_assignments, wireless_assignments=wireless, passive_assignments=passive,
         metrics=metrics, metrics_available=metrics_r.get("available", False),
         readiness=readiness, history=history, history_available=history_r.get("available", False),
+        devices=devices, devices_available=devices_r.get("available", False),
+        unassigned_devices=unassigned_devices,
+        canvas_data=topology_canvas_payload(topology, devices, metrics),
+        assignment_message={"saved": "Associazione manuale salvata.", "already_assigned": "Il dispositivo risulta già associato; nessun collegamento è stato sovrascritto.", "invalid": "Associazione non valida: controlla apparato e porta.", "failed": "L’API non ha confermato il salvataggio."}.get(assignment),
+        assignment_ok=assignment == "saved",
         rollback_message={"success": "Versione topologia ripristinata.", "failed": "Ripristino non completato.", "confirmation_required": "Conferma di ripristino non valida."}.get(rollback),
         rollback_ok=rollback == "success",
     )
     return render("network.html", **ctx)
+
+
+@app.post("/network/topology/assign")
+async def network_topology_assign(
+    request: Request,
+    csrf_token: str = Form(...),
+    device_mac: str = Form(...),
+    attachment_type: str = Form(...),
+    parent_node_id: str = Form(...),
+    parent_port: str = Form(default=""),
+    confirm_assignment: str = Form(default=""),
+):
+    session = require_controlled_write(request, csrf_token)
+    if isinstance(session, HTMLResponse):
+        return session
+    if confirm_assignment != "on":
+        return RedirectResponse("/network?assignment=invalid", status_code=status.HTTP_303_SEE_OTHER)
+    kind = attachment_type.strip().lower()
+    node_id = parent_node_id.strip()
+    if kind not in {"wired", "wifi", "passive", "infrastructure"}:
+        return RedirectResponse("/network?assignment=invalid", status_code=status.HTTP_303_SEE_OTHER)
+
+    device_r = await sentinel_get(f"/api/v1/devices/{device_mac}", authenticated=True)
+    device = device_r.get("data") if device_r.get("available") and isinstance(device_r.get("data"), dict) else None
+    if not isinstance(device, dict) or device.get("registered") is not True or device.get("is_sentinel_host") is True:
+        return RedirectResponse("/network?assignment=invalid", status_code=status.HTTP_303_SEE_OTHER)
+    if str(device.get("attachment_type") or "none") != "none":
+        audit(request, "network_topology_assign", "rejected", username=session.get("username"), details="device_already_assigned")
+        return RedirectResponse("/network?assignment=already_assigned", status_code=status.HTTP_303_SEE_OTHER)
+
+    topology_r = await sentinel_get("/api/v1/network-topology", authenticated=True)
+    topology = topology_r.get("data") if topology_r.get("available") and isinstance(topology_r.get("data"), dict) else None
+    nodes = topology.get("nodes", []) if isinstance(topology, dict) else []
+    node = next((item for item in nodes if isinstance(item, dict) and str(item.get("id")) == node_id), None)
+    allowed_types = {"wifi": {"router", "access_point"}, "passive": {"unmanaged_switch"}, "wired": {"router", "switch", "access_point"}, "infrastructure": {"router", "switch", "access_point"}}
+    valid = node is not None and str(node.get("type") or "") in allowed_types[kind]
+    port: int | None = None
+    if kind == "wired":
+        try:
+            port = int(parent_port)
+        except (TypeError, ValueError):
+            valid = False
+        if port is None or node is None or port < 1 or port > int(node.get("ports", 0) or 0):
+            valid = False
+        if valid and isinstance(topology, dict):
+            assignment = next((item for item in topology.get("port_assignments", []) if str(item.get("node_id")) == node_id and int(item.get("port", 0) or 0) == port), {})
+            occupied = bool(assignment.get("device_id") or assignment.get("downstream_node_id") or assignment.get("upstream_node_id"))
+            if occupied or str(assignment.get("role") or "access") != "access":
+                valid = False
+    if not valid:
+        audit(request, "network_topology_assign", "rejected", username=session.get("username"), details="target_not_valid_or_available")
+        return RedirectResponse("/network?assignment=invalid", status_code=status.HTTP_303_SEE_OTHER)
+
+    notification_r = await sentinel_get(f"/api/v1/devices/{device_mac}/notifications", authenticated=True)
+    current = notification_r.get("data") if isinstance(notification_r.get("data"), dict) else {}
+    payload = {
+        "notifications_enabled": bool(current.get("enabled", True)),
+        "impact": str(current.get("impact", "none")),
+        "attachment_type": kind,
+        "parent_node_id": node_id,
+        "parent_port": port,
+        "assignment_source": "manual",
+    }
+    result = await sentinel_controlled_put(f"/api/v1/devices/{device_mac}/monitoring-profile", payload)
+    verified = result.get("ok") is True and isinstance(result.get("data"), dict) and result["data"].get("status") == "updated"
+    audit(request, "network_topology_assign", "success" if verified else "failed", username=session.get("username"), details=f"attachment={kind};verified={verified}")
+    return RedirectResponse("/network?assignment=" + ("saved" if verified else "failed"), status_code=status.HTTP_303_SEE_OTHER)
+
+
+def topology_device_views(devices_raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(devices_raw, list):
+        return []
+    valid_attachments = {"wired", "wifi", "passive", "infrastructure", "none"}
+    valid_sources = {"automatic", "manual", "suggested", "unknown"}
+    views = []
+    for item in devices_raw:
+        if not isinstance(item, dict) or item.get("registered") is not True or item.get("is_sentinel_host") is True:
+            continue
+        mac = str(item.get("mac") or "").strip()
+        if not mac:
+            continue
+        status_raw = str(item.get("final_status") or "pending").lower()
+        status_value = {"online": "up", "offline": "down", "unreachable": "down", "power_saving": "power_saving", "pending": "pending"}.get(status_raw, "unknown")
+        attachment = str(item.get("attachment_type") or "none").lower()
+        source = str(item.get("assignment_source") or "unknown").lower()
+        views.append({
+            "mac": mac,
+            "name": str(item.get("nickname") or item.get("name") or mac),
+            "final_status": status_value,
+            "attachment_type": attachment if attachment in valid_attachments else "none",
+            "parent_node_id": str(item.get("parent_node_id") or ""),
+            "parent_node_name": str(item.get("parent_node_name") or ""),
+            "parent_port": item.get("parent_port"),
+            "assignment_source": source if source in valid_sources else "unknown",
+        })
+    return views
+
+
+def topology_canvas_payload(topology: Any, devices: list[dict[str, Any]], metrics: Any) -> dict[str, Any]:
+    raw = topology if isinstance(topology, dict) else {}
+    node_fields = ("id", "name", "type", "model", "location", "enabled", "monitor", "monitoring_mode", "snmp_status", "ports", "binding_source")
+    link_fields = ("id", "from_node", "from_port", "to_node", "to_port", "enabled")
+    port_fields = ("node_id", "port", "label", "role", "device_id", "downstream_node_id", "upstream_node_id", "assignment_source")
+    assignment_fields = ("device_id", "parent_node_id", "assignment_source")
+    clean_nodes = []
+    infrastructure_states = {
+        str(item.get("parent_node_id") or ""): item.get("final_status")
+        for item in devices if item.get("attachment_type") == "infrastructure"
+    }
+    for item in raw.get("nodes", []):
+        if not isinstance(item, dict):
+            continue
+        node = {key: item.get(key) for key in node_fields if key in item}
+        node["device_binding_configured"] = bool(item.get("device_id"))
+        node["device_status"] = infrastructure_states.get(str(item.get("id")))
+        clean_nodes.append(node)
+    clean = {
+        "nodes": clean_nodes,
+        "links": [{key: item.get(key) for key in link_fields if key in item} for item in raw.get("links", []) if isinstance(item, dict)],
+        "port_assignments": [{key: item.get(key) for key in port_fields if key in item} for item in raw.get("port_assignments", []) if isinstance(item, dict)],
+        "wireless_assignments": [{key: item.get(key) for key in assignment_fields if key in item} for item in raw.get("wireless_assignments", []) if isinstance(item, dict)],
+        "passive_assignments": [{key: item.get(key) for key in assignment_fields if key in item} for item in raw.get("passive_assignments", []) if isinstance(item, dict)],
+    }
+    raw_ports = metrics.get("ports", []) if isinstance(metrics, dict) else []
+    clean_ports = []
+    if isinstance(raw_ports, list):
+        metric_fields = ("node_id", "port_number", "name", "oper_status", "is_up")
+        clean_ports = [{key: item.get(key) for key in metric_fields if key in item} for item in raw_ports if isinstance(item, dict)]
+    return {"topology": clean, "devices": devices, "ports": clean_ports}
 
 
 @app.get("/network/ports/{node_id}/{port_number}/configure", response_class=HTMLResponse)

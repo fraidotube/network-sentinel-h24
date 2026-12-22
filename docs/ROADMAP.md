@@ -23,3 +23,7 @@ Ordine di lavoro proposto sulla base delle [fonti](PROJECT_CONTEXT.md#fonti-cons
 ## Backlog storico da riesaminare
 
 Il [backlog V2 originario](roadmap/V2_BACKLOG.md) e la [guida V1](installation/NETWORK_SENTINEL_H24_GUIDA_INSTALLAZIONE_CREDENZIALI_V1.md) elencano restore completo, backup logico InfluxDB, rotazione transazionale dei token/chiavi e revisione autorevole di `POWER_SAVING`. Sono confini della V1, non prova che tali funzioni manchino ancora o siano approvate per la prossima implementazione. Verificare lo stato V2 nel codice, le dipendenze e la priorita' con l'utente prima di pianificare interventi.
+
+## Topologia interattiva
+
+API `7.1-alpha3` e Web Panel `0.20.0-alpha1` sono distribuiti. API/Web test, Chrome grafico con profilo temporaneo e fixture isolata, e controlli runtime sono passati. Restano fuori l'auto-binding Wi-Fi/LAN per assenza di evidenza affidabile e la modifica della UI Android, esplicitamente fuori perimetro.

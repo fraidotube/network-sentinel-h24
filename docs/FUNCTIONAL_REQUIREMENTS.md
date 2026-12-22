@@ -24,3 +24,11 @@ E' un livello di accesso, non monitoring. Alpha85-r3 documenta import locale sic
 ## Confini e richieste ancora da decidere
 
 Parita' App/Web/Telegram significa coerenza semantica delle funzioni pertinenti, non duplicare ogni azione su ogni interfaccia. Restore completo, backup logico InfluxDB, rotazioni transazionali e eventuale revisione autorevole di `POWER_SAVING` compaiono nel [backlog storico](roadmap/V2_BACKLOG.md); non sono nuove funzionalita' approvate qui. Prima di pianificarle verificare implementazione V2, prerequisiti e priorita' con l'utente. Non assumere che la presenza di un bottone o endpoint equivalga a test riuscito.
+
+## Topologia interattiva Web - stato runtime
+
+Il Web Panel V2 renderizza nodi e link dal payload canonico API, mostra stato dispositivo e telemetria porta dove disponibile, e consente selezione, zoom/pan, dettaglio, drag-and-drop e selezione accessibile da tastiera. I dispositivi registrati senza attachment restano in elenco separato; il salvataggio richiede conferma e passa dal binding API esistente. Binding occupati e porte non `access` non vengono sostituiti.
+
+Le origini `manual`, `automatic`, `suggested`, `unknown` sono distinte; dati legacy senza origine valgono `unknown`. Questa release crea soltanto associazioni manuali confermate. L'autodiscovery Wi-Fi non e' supportata dai campi correnti (l'interfaccia Reachability non identifica l'AP). Telegraf raccoglie FDB, ma Sentinel API non la interroga/esporta e non e' stata verificata la corrispondenza bridge-port/porta fisica: nessun binding LAN automatico. Vedere [ADR-10](ARCHITECTURAL_DECISIONS.md) e [T01/T03](TEST_MATRIX.md).
+
+API `7.1-alpha3` e Web Panel `0.20.0-alpha1` sono attivi dal 22 dicembre 2026. La UI e' stata verificata in Chrome grafico su fixture sintetica; le verifiche runtime GET hanno confermato servizio operativo e topologia invariata. Android non e' stato modificato.

@@ -712,6 +712,7 @@ class DeviceMonitoringProfileRequest(BaseModel):
     attachment_type: str = "none"
     parent_node_id: str | None = None
     parent_port: int | None = None
+    assignment_source: str = "manual"
 
 class FcmTokenRequest(BaseModel):
     token: str
@@ -736,6 +737,7 @@ class TopologyNode(BaseModel):
     name: str
     type: str
     device_id: str | None = None
+    binding_source: str = "unknown"
     ip: str = ""
     model: str = ""
     vendor: str = ""
@@ -763,6 +765,7 @@ class TopologyPortAssignment(BaseModel):
     port: int
     label: str = ""
     device_id: str | None = None
+    assignment_source: str = "unknown"
     enabled: bool = True
     role: str = "access"
     monitor_link: bool = False
@@ -777,6 +780,7 @@ class TopologyPortAssignment(BaseModel):
 class PortConfigurationRequest(BaseModel):
     label: str = ""
     device_id: str | None = None
+    assignment_source: str | None = None
     passive_device_ids: list[str] | None = None
     enabled: bool = True
     role: str = "access"
@@ -792,10 +796,12 @@ class PortConfigurationRequest(BaseModel):
 class TopologyWirelessAssignment(BaseModel):
     device_id: str
     parent_node_id: str
+    assignment_source: str = "unknown"
 
 class TopologyPassiveAssignment(BaseModel):
     device_id: str
     parent_node_id: str
+    assignment_source: str = "unknown"
 
 class TopologyRequest(BaseModel):
     version: int = 1
@@ -1060,6 +1066,72 @@ def normalize_topology_profiles(
                 changed = True
 
     return topology, changed
+
+ASSIGNMENT_SOURCES = {"automatic", "manual", "suggested", "unknown"}
+
+
+def normalize_assignment_source(value: Any) -> str:
+    source = str(value or "unknown").strip().lower()
+    if source not in ASSIGNMENT_SOURCES:
+        raise HTTPException(status_code=400, detail="Provenienza associazione non valida")
+    return source
+
+
+def preserve_topology_assignment_sources(
+    data: dict[str, Any], previous: dict[str, Any]
+) -> dict[str, Any]:
+    """Keep provenance for unchanged bindings sent by older clients."""
+    old_nodes = {
+        str(item.get("id")): item
+        for item in previous.get("nodes", []) if isinstance(item, dict)
+    }
+    for node in data.get("nodes", []):
+        if not isinstance(node, dict):
+            continue
+        old = old_nodes.get(str(node.get("id")), {})
+        device_id = normalize_mac(node.get("device_id"))
+        if device_id and device_id == normalize_mac(old.get("device_id")):
+            if normalize_assignment_source(node.get("binding_source")) == "unknown":
+                node["binding_source"] = normalize_assignment_source(old.get("binding_source"))
+
+    old_ports = {
+        (str(item.get("node_id")), int(item.get("port", 0) or 0)): item
+        for item in previous.get("port_assignments", []) if isinstance(item, dict)
+    }
+    for item in data.get("port_assignments", []):
+        if not isinstance(item, dict):
+            continue
+        key = (str(item.get("node_id")), int(item.get("port", 0) or 0))
+        old = old_ports.get(key, {})
+        same_binding = all(
+            (normalize_mac(item.get("device_id")) if field == "device_id" else str(item.get(field) or ""))
+            == (normalize_mac(old.get("device_id")) if field == "device_id" else str(old.get(field) or ""))
+            for field in ("device_id", "downstream_node_id", "upstream_node_id")
+        )
+        if same_binding and normalize_assignment_source(item.get("assignment_source")) == "unknown":
+            item["assignment_source"] = normalize_assignment_source(old.get("assignment_source"))
+
+    for collection in ("wireless_assignments", "passive_assignments"):
+        old_items = {
+            (normalize_mac(item.get("device_id")), str(item.get("parent_node_id") or "")): item
+            for item in previous.get(collection, []) if isinstance(item, dict)
+        }
+        for item in data.get(collection, []):
+            if not isinstance(item, dict):
+                continue
+            key = (normalize_mac(item.get("device_id")), str(item.get("parent_node_id") or ""))
+            old = old_items.get(key, {})
+            if key in old_items and normalize_assignment_source(item.get("assignment_source")) == "unknown":
+                item["assignment_source"] = normalize_assignment_source(old.get("assignment_source"))
+    for node in data.get("nodes", []):
+        if isinstance(node, dict):
+            node["binding_source"] = normalize_assignment_source(node.get("binding_source"))
+    for collection in ("port_assignments", "wireless_assignments", "passive_assignments"):
+        for item in data.get(collection, []):
+            if isinstance(item, dict):
+                item["assignment_source"] = normalize_assignment_source(item.get("assignment_source"))
+    return data
+
 
 def network_topology() -> dict[str, Any]:
     current = load_json(FILES["network_topology"], {})
@@ -1395,7 +1467,13 @@ def save_network_topology(data: dict[str, Any]) -> dict[str, Any]:
     data, _ = normalize_topology_profiles(data)
     data, _ = normalize_topology_ports(data)
     validate_topology(data)
+    for node in data.get("nodes", []):
+        normalize_assignment_source(node.get("binding_source"))
+    for collection in ("port_assignments", "wireless_assignments", "passive_assignments"):
+        for item in data.get(collection, []):
+            normalize_assignment_source(item.get("assignment_source"))
     previous = network_topology()
+    data = preserve_topology_assignment_sources(data, previous)
     history = load_json(FILES["network_topology_history"], [])
     if not isinstance(history, list):
         history = []
@@ -1760,6 +1838,7 @@ def device_attachment(mac: str, topology: dict[str, Any] | None = None) -> dict[
             "parent_node_id": node_id,
             "parent_node_name": str(infrastructure_node.get("name") or node_id),
             "parent_port": None,
+            "assignment_source": normalize_assignment_source(infrastructure_node.get("binding_source")),
             "represented_node_id": node_id,
             "represented_node_type": str(infrastructure_node.get("type") or ""),
         }
@@ -1772,6 +1851,7 @@ def device_attachment(mac: str, topology: dict[str, Any] | None = None) -> dict[
                 "parent_node_id": node_id,
                 "parent_node_name": str(nodes.get(node_id, {}).get("name") or node_id),
                 "parent_port": int(assignment.get("port", 0) or 0),
+                "assignment_source": normalize_assignment_source(assignment.get("assignment_source")),
             }
     for assignment in topology.get("wireless_assignments", []):
         if normalize_mac(assignment.get("device_id")) == wanted:
@@ -1781,6 +1861,7 @@ def device_attachment(mac: str, topology: dict[str, Any] | None = None) -> dict[
                 "parent_node_id": node_id,
                 "parent_node_name": str(nodes.get(node_id, {}).get("name") or node_id),
                 "parent_port": None,
+                "assignment_source": normalize_assignment_source(assignment.get("assignment_source")),
             }
     for assignment in topology.get("passive_assignments", []):
         if normalize_mac(assignment.get("device_id")) == wanted:
@@ -1790,12 +1871,14 @@ def device_attachment(mac: str, topology: dict[str, Any] | None = None) -> dict[
                 "parent_node_id": node_id,
                 "parent_node_name": str(nodes.get(node_id, {}).get("name") or node_id),
                 "parent_port": None,
+                "assignment_source": normalize_assignment_source(assignment.get("assignment_source")),
             }
-    return {"attachment_type": "none", "parent_node_id": None, "parent_node_name": None, "parent_port": None}
+    return {"attachment_type": "none", "parent_node_id": None, "parent_node_name": None, "parent_port": None, "assignment_source": "unknown"}
 
-def apply_device_attachment(topology: dict[str, Any], mac: str, attachment_type: str, parent_node_id: str | None, parent_port: int | None) -> dict[str, Any]:
+def apply_device_attachment(topology: dict[str, Any], mac: str, attachment_type: str, parent_node_id: str | None, parent_port: int | None, assignment_source: str = "manual") -> dict[str, Any]:
     wanted = normalize_mac(mac)
     kind = str(attachment_type or "none").strip().lower()
+    source = normalize_assignment_source(assignment_source)
     if kind not in {"none", "wired", "wifi", "passive", "infrastructure"}:
         raise HTTPException(status_code=400, detail="Tipo collegamento non valido")
 
@@ -1810,9 +1893,11 @@ def apply_device_attachment(topology: dict[str, Any], mac: str, attachment_type:
     for node in topology.get("nodes", []):
         if str(node.get("type") or "") != "sentinel_host" and normalize_mac(node.get("device_id")) == wanted:
             node["device_id"] = None
+            node["binding_source"] = "unknown"
     for assignment in topology.get("port_assignments", []):
         if normalize_mac(assignment.get("device_id")) == wanted:
             assignment["device_id"] = None
+            assignment["assignment_source"] = "unknown"
     topology["wireless_assignments"] = [
         item for item in topology.get("wireless_assignments", [])
         if normalize_mac(item.get("device_id")) != wanted
@@ -1830,6 +1915,7 @@ def apply_device_attachment(topology: dict[str, Any], mac: str, attachment_type:
         if existing_device and existing_device != wanted:
             raise HTTPException(status_code=409, detail="Il nodo infrastrutturale è già associato a un altro dispositivo")
         target_node["device_id"] = wanted
+        target_node["binding_source"] = source
     elif kind == "wired":
         if parent_port is None:
             raise HTTPException(status_code=400, detail="Porta padre richiesta")
@@ -1844,20 +1930,23 @@ def apply_device_attachment(topology: dict[str, Any], mac: str, attachment_type:
         if target is None:
             target = default_port_assignment(parent, port)
             assignments.append(target)
+        if normalize_port_role(target.get("role")) != "access":
+            raise HTTPException(status_code=409, detail="Il dispositivo può essere associato solo a una porta access disponibile")
         existing_device = normalize_mac(target.get("device_id"))
         if existing_device and existing_device != wanted:
             raise HTTPException(status_code=409, detail="La porta è già associata a un altro dispositivo")
         if target.get("downstream_node_id"):
             raise HTTPException(status_code=409, detail="La porta è già usata come collegamento verso un apparato a valle")
         target["device_id"] = wanted
+        target["assignment_source"] = source
     elif kind == "wifi":
         if str(nodes[parent].get("type")) not in {"router", "access_point"}:
             raise HTTPException(status_code=400, detail="Il padre Wi-Fi deve essere un router o access point")
-        topology.setdefault("wireless_assignments", []).append({"device_id": wanted, "parent_node_id": parent})
+        topology.setdefault("wireless_assignments", []).append({"device_id": wanted, "parent_node_id": parent, "assignment_source": source})
     elif kind == "passive":
         if str(nodes[parent].get("type")) != "unmanaged_switch":
             raise HTTPException(status_code=400, detail="Il padre deve essere uno switch unmanaged")
-        topology.setdefault("passive_assignments", []).append({"device_id": wanted, "parent_node_id": parent})
+        topology.setdefault("passive_assignments", []).append({"device_id": wanted, "parent_node_id": parent, "assignment_source": source})
 
     return topology
 
@@ -2340,11 +2429,28 @@ def update_topology_port(
     previous_device = normalize_mac(current.get("device_id"))
     requested = request.model_dump()
     passive_device_ids = requested.pop("passive_device_ids", None)
+    requested_source = requested.pop("assignment_source", None)
     requested_role = normalize_port_role(requested.get("role"))
     requested["role"] = requested_role
     requested_device = normalize_mac(requested.get("device_id"))
     requested_downstream = str(requested.get("downstream_node_id") or "").strip()
     requested_upstream = str(requested.get("upstream_node_id") or "").strip()
+    relation_changed = (
+        previous_device != requested_device
+        or previous_downstream != requested_downstream
+        or previous_upstream != requested_upstream
+    )
+    if requested_source is None:
+        requested["assignment_source"] = (
+            "manual" if relation_changed and any((requested_device, requested_downstream, requested_upstream))
+            else normalize_assignment_source(current.get("assignment_source"))
+            if any((requested_device, requested_downstream, requested_upstream))
+            else "unknown"
+        )
+    else:
+        requested["assignment_source"] = normalize_assignment_source(requested_source)
+        if requested["assignment_source"] not in {"manual", "unknown"}:
+            raise HTTPException(status_code=400, detail="Questa operazione accetta soltanto un'associazione manuale")
 
     if requested_role == "sensor":
         # Una porta sensor e' una destinazione SPAN/mirror, non un device
@@ -3533,11 +3639,15 @@ def update_device_monitoring_profile(mac: str, request: DeviceMonitoringProfileR
     impact = str(request.impact).strip().lower()
     if impact not in {"none", "info", "warning", "critical"}:
         raise HTTPException(status_code=400, detail="Impatto dispositivo non valido")
+    assignment_source = normalize_assignment_source(request.assignment_source)
+    if assignment_source != "manual":
+        raise HTTPException(status_code=400, detail="Questa operazione accetta soltanto un'associazione manuale")
 
     with WRITE_LOCK:
         topology = network_topology()
         updated_topology = apply_device_attachment(
-            topology, wanted, request.attachment_type, request.parent_node_id, request.parent_port
+            topology, wanted, request.attachment_type, request.parent_node_id, request.parent_port,
+            assignment_source,
         )
         saved_topology = save_network_topology(updated_topology)
         save_state_notification_preference(wanted, request.notifications_enabled, impact)

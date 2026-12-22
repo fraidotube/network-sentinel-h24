@@ -151,7 +151,7 @@ services:
   sentinel-api:
     build:
       context: ../services/sentinel-api
-    image: network-sentinel-api:v7.1-alpha2
+    image: network-sentinel-api:v7.1-alpha3
     container_name: sentinel-api
     restart: unless-stopped
     depends_on:
@@ -325,7 +325,7 @@ services:
   sentinel-web-panel:
     build:
       context: ../services/sentinel-web-panel
-    image: network-sentinel-web-panel:v0.19.0-alpha1
+    image: network-sentinel-web-panel:v0.20.0-alpha1
     container_name: sentinel-web-panel
     restart: unless-stopped
     depends_on:

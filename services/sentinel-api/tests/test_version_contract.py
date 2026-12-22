@@ -15,7 +15,7 @@ class ApiVersionContractTests(unittest.TestCase):
             encoding="utf-8"
         )
 
-        self.assertEqual(version, "7.1-alpha2")
+        self.assertEqual(version, "7.1-alpha3")
         self.assertIn('API_VERSION = Path(__file__).with_name("VERSION")', source)
         self.assertIn("version=API_VERSION", source)
         self.assertIn('"version": API_VERSION', source)
