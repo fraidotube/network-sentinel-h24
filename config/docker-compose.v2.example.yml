@@ -181,7 +181,7 @@ services:
   sentinel-event-monitor:
     build:
       context: ../services/sentinel-event-monitor
-    image: network-sentinel-event-monitor:v2.0.0-alpha3
+    image: network-sentinel-event-monitor:v2.0.0-alpha4
     container_name: sentinel-event-monitor
     restart: unless-stopped
     depends_on:
@@ -198,6 +198,9 @@ services:
       OUTAGE_GAP_SECONDS: "${OUTAGE_GAP_SECONDS}"
       RECOVERY_STABILIZATION_SECONDS: "${RECOVERY_STABILIZATION_SECONDS}"
       RECOVERY_REQUIRED_HEALTHY_CYCLES: "${RECOVERY_REQUIRED_HEALTHY_CYCLES}"
+      SECURITY_INFO_RETENTION_DAYS: "${SECURITY_INFO_RETENTION_DAYS:-90}"
+      SECURITY_CRITICAL_POLICY_ENABLED: "${SECURITY_CRITICAL_POLICY_ENABLED:-false}"
+      SECURITY_CRITICAL_SIGNATURE_IDS: "${SECURITY_CRITICAL_SIGNATURE_IDS:-}"
       FRITZ_ADDRESS: "${FRITZ_ADDRESS}"
       SWITCH_ADDRESS: "${SWITCH_ADDRESS}"
       API_URL: "${API_HEALTH_URL}"
@@ -274,6 +277,7 @@ services:
     command: ["-i", "${SECURITY_CAPTURE_INTERFACE}"]
     volumes:
       - ${SENTINEL_HOST_ROOT}/sentinel-security-sensor/log:/var/log/suricata
+      - ${SENTINEL_HOST_ROOT}/sentinel-security-eve:/var/log/sentinel-eve
       - ${SENTINEL_HOST_ROOT}/sentinel-security-sensor/rules:/var/lib/suricata/rules
       - suricata-run:/var/run/suricata
       - suricata-config:/etc/suricata
@@ -282,13 +286,14 @@ services:
   sentinel-security-collector:
     build:
       context: ../services/sentinel-security-collector
-    image: network-sentinel-security-collector:v1.1.0-alpha2
+    image: network-sentinel-security-collector:v1.1.0-alpha6
     container_name: sentinel-security-collector
     restart: unless-stopped
     depends_on:
       - sentinel-security-sensor
     environment:
       SURICATA_EVE_PATH: /suricata/eve.json
+      SURICATA_EVE_GLOB: /suricata/eve*.json
       DATA_DIR: /data
       SECURITY_HOME_NET: "${SECURITY_HOME_NET}"
       SECURITY_WINDOW_HOURS: "${SECURITY_WINDOW_HOURS:-24}"
@@ -297,9 +302,14 @@ services:
       SECURITY_URLHAUS_AUTH_KEY: "${SECURITY_URLHAUS_AUTH_KEY:-}"
       SECURITY_URLHAUS_URL: "${SECURITY_URLHAUS_URL}"
       SECURITY_URLHAUS_STALE_SECONDS: "${SECURITY_URLHAUS_STALE_SECONDS:-86400}"
+      SECURITY_OUTBOX_MAX_PENDING: "${SECURITY_OUTBOX_MAX_PENDING:-10000}"
+      SECURITY_OUTBOX_MAX_ROWS: "${SECURITY_OUTBOX_MAX_ROWS:-20000}"
+      SECURITY_OUTBOX_MAX_SEEN: "${SECURITY_OUTBOX_MAX_SEEN:-100000}"
+      SECURITY_OUTBOX_RETENTION_SECONDS: "${SECURITY_OUTBOX_RETENTION_SECONDS:-604800}"
+      SECURITY_EVE_RETENTION_DAYS: "${SECURITY_EVE_RETENTION_DAYS:-30}"
       TZ: "${TZ}"
     volumes:
-      - ${SENTINEL_HOST_ROOT}/sentinel-security-sensor/log:/suricata:ro
+      - ${SENTINEL_HOST_ROOT}/sentinel-security-eve:/suricata:rw
       - ${SENTINEL_HOST_ROOT}/sentinel-fritz-influx/data:/data
   sentinel-web-panel:
     build:

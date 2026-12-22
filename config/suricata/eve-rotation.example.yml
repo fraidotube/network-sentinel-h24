@@ -1,0 +1,4 @@
+# Pre-create /var/log/sentinel-eve and mount it as the dedicated EVE directory.
+# Apply only to the existing eve-log block; preserve types and filtering.
+filename: /var/log/sentinel-eve/eve-%Y-%m-%d-%H.json
+rotate-interval: hour

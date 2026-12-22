@@ -31,3 +31,13 @@ Web Panel e' il piano di management. Nella V1 finale furono introdotti HTTPS, lo
 ## ADR-07 — Baseline, riproducibilita' e release
 
 V1 resta immutabile; V2 vive su branch dedicato. Manifest dei sorgenti recuperati, test locale e opzioni di build sono distinti. Un tag immagine o un numero di versione non prova identita' dei byte. Template Compose pubblicabili non sostituiscono configurazioni operative; il vecchio handoff Git privato non si applica automaticamente a un repository pubblico. Il restore completo e la rotazione transazionale erano esplicitamente fuori dalla V1: lo stato V2 va accertato nel codice e con test isolati. Fonte: [freeze finale](freeze/NETWORK_SENTINEL_V1_FINAL_FROZEN.md), [backlog V2](roadmap/V2_BACKLOG.md), [lacune](BASELINE_GAPS.md).
+
+## ADR-08 — Security Silent by Default
+
+Le osservazioni Security sono registrazioni tecniche `INFO`, silenziose per default, indipendentemente dalla severita' originale Suricata. Devono conservare i dettagli nativi e non alterare notifiche FCM/Telegram, badge, conteggi non letti o stato operativo. Eventi ripetuti sono deduplicati/aggregati con consegna persistente e idempotente; backlog e overflow devono essere osservabili, mai scartati silenziosamente. L'assenza di alert non costituisce recovery e questa fase non apre incidenti persistenti. Solo una futura policy esplicita ad alta affidabilita' potra' promuovere minacce gravissime a `CRITICO` e produrre notifiche aggregate. Fonte: decisione approvata dall'utente nella fase Security V2.
+
+La selezione delle policy critiche e' per allowlist esplicita di `signature_id`, disabilitata per default; non si deducono firme compromesse dai livelli Suricata. Nessuna notifica Security e' attivata da questa implementazione. Il registro conserva gli INFO per 90 giorni soltanto dalla data di attivazione della policy, senza cancellare righe precedenti; Sentinel Maintenance non disponeva di un hook di retention Event Store, quindi il pruning resta nell'autorita' Event Store/Event Monitor.
+
+La lettura EVE usa una directory dedicata ai nuovi file ruotati, separata dai log storici e dagli altri output Suricata. Il Collector dispone di scrittura solo sulla directory EVE dedicata per applicare la retention dei file completamente checkpointati; il file storico `eve.json` resta nel mount di log esistente e non viene modificato o importato. Suricata mantiene output orario con timestamp; il checkpoint del Collector e' per file e offset.
+
+All'avvio, il Collector ricostruisce la copertura visibile dello snapshot dalla coda (max 64 MiB) del file ruotato piu' recente in memoria, con persistenza alert esplicitamente disabilitata. La scansione snapshot non consegna alert; il flusso persistente resta quello ordinario EVE/checkpoint/outbox.

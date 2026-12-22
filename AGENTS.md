@@ -9,6 +9,22 @@ Questo repository contiene la V1 congelata come base Git e la baseline V2 in con
 - La V1 e' congelata al tag `v1.0.0` e al commit `f702b73`; il freeze precedente e' `v1.0.0-freeze`. Non modificare tag o baseline. I backup e il progetto Flutter originale sono fonti in sola lettura.
 - La baseline server e Android recuperata, i relativi hash e le lacune sono in [PRODUCTION_BASELINE](docs/PRODUCTION_BASELINE.md), [BASELINE_MANIFEST](docs/BASELINE_MANIFEST.sha256), [ANDROID_BASELINE](docs/ANDROID_BASELINE.md) e [BASELINE_GAPS](docs/BASELINE_GAPS.md). File di test e opzioni di build locali sono distinti dai sorgenti recuperati.
 
+## Existing Implementation First (obbligatoria)
+
+Prima di qualsiasi progettazione, correzione o implementazione, per ogni componente presente o futuro:
+
+- Verificare baseline Git, documentazione, decisioni architetturali, sorgenti e test pertinenti; consultare cronologia Git e runtime quando necessario.
+- Classificare le funzionalita' come complete, parziali, predisposte o mancanti, citando evidenze concrete e distinguendo fatti da ipotesi. Non presumere l'assenza senza verifica.
+- Riutilizzare e completare quanto esiste prima di introdurre componenti. Vietate duplicazioni, riscritture ingiustificate e regressioni.
+- Limitare l'analisi alle fonti pertinenti e riutilizzare evidenze gia' acquisite per contenere il consumo di token.
+
+## Security Silent by Default (obbligatoria)
+
+- Ogni osservazione Security resta `INFO` e silenziosa per default, indipendentemente dalla severita' originale Suricata. Non deve generare notifiche FCM/Telegram, badge, non letti o cambiamenti dello stato operativo.
+- Conservare la severita' e i dettagli nativi Suricata per consultazione tecnica. Solo una futura policy esplicita, ad alta affidabilita' e verificata potra' promuovere minacce gravissime a `CRITICO` e richiedere notifiche aggregate.
+- L'assenza di alert non prova un recovery; non creare incidenti persistenti o risoluzioni senza una decisione e una prova positiva specifiche.
+- Limitare volume tramite deduplica/aggregazione persistente, mantenendo consegna idempotente, backlog e overflow osservabili; nessuno scarto silenzioso.
+
 ## Invarianti architetturali
 
 - Event Monitor resta l'autorita' centrale per correlazione, severita', lifecycle e notifiche autonome. Event Store persiste; API espone e gestisce operazioni autorizzate; App, Web Panel e Telegram sono interfacce della stessa logica. Non aggiungere un motore parallelo.

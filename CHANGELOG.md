@@ -2,6 +2,21 @@
 
 ## V2 - 21/12/2026
 
+## Security pipeline - 22/12/2026
+
+### Security Collector 1.1.0-alpha6
+- Corretto l'initial scan dello snapshot: legge fino a 64 MiB della coda del file EVE ruotato piu' recente e popola solo lo snapshot in memoria (`persist_alert=false`); questa scansione non persiste alert nell'Event Store.
+- Test mirato aggiunto; Collector 17/17 test e Event Monitor 15/15 test superati.
+- Deploy del solo Collector: immagine `sha256:44bfdee2dad0ed15377affaa15507cf14886c0519c8a0f6463f0875413434a07`; stabile per quattro cicli, restart 0. Security API HTTP 200, URLhaus `ok`/fresh, outbox senza pending/overflow.
+- 68 osservazioni Event Store verificate `INFO/silent`, canali vuoti e FCM/Telegram non richiesti; zero warning/critical Security attivi. Nessun altro container ricreato.
+
+### Security Collector 1.1.0-alpha5 / Event Monitor 2.0.0-alpha4
+- Consegna persistente EVE → outbox SQLite → Event Store, deduplica aggregata e checkpoint per file; checkpoint batch per telemetria non-alert e immediato per ogni alert persistito.
+- Suricata ruota EVE ogni ora in una directory dedicata; la retention rimuove soltanto file ruotati e completamente checkpointati dopo 30 giorni. Il file storico `eve.json` resta intatto.
+- Retention Event Store di 90 giorni soltanto per nuovi Security INFO; policy CRITICAL disabilitata e allowlist vuota. Nessuna notifica Security.
+- Runtime: URLhaus `ok`/fresh, Event Store `quick_check=ok`, outbox senza pending/overflow, API Security/attention/system-status HTTP 200 e servizi `up`.
+- Il container Monitor e gli altri servizi non sono stati ricreati nell'aggiornamento Alpha5; Collector e Monitor stabili con restart count zero.
+
 ### Security Collector 1.1.0-alpha2
 - Correzione URLhaus con Auth-Key da `SECURITY_URLHAUS_AUTH_KEY`, conservazione dell'ultimo feed valido, timestamp del successo e stato di obsolescenza espliciti.
 - Ricreato esclusivamente `sentinel-security-collector`; download autenticato riuscito, 563 domini, feed `ok` e non obsoleto.

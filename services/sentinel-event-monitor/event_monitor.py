@@ -1,5 +1,5 @@
 from __future__ import annotations
-import csv, io, json, os, subprocess, time, urllib.request, urllib.parse
+import csv, io, json, os, sqlite3, subprocess, time, urllib.request, urllib.parse
 from datetime import datetime
 from pathlib import Path
 from event_store import EventStore
@@ -15,13 +15,14 @@ KUMA_STATUS_FILE = DATA_DIR / "kuma_status.json"
 KUMA_POLICIES_FILE = DATA_DIR / "kuma_service_policies.json"
 KUMA_BINDINGS_FILE = DATA_DIR / "kuma_device_bindings.json"
 MONITORING_STATUS_FILE = DATA_DIR / "monitoring_status.json"
-EVENT_MONITOR_VERSION = "2.0.0-alpha3"
+EVENT_MONITOR_VERSION = "2.0.0-alpha4"
 REACHABILITY_FILE = DATA_DIR / "reachability.json"
 AUTHORIZED_FILE = DATA_DIR / "authorized_hosts.json"
 STATE_NOTIFICATIONS_FILE = DATA_DIR / "state_notifications.json"
 PENDING_DEVICES_FILE = DATA_DIR / "pending_devices.json"
 DISCOVERY_DECISIONS_FILE = DATA_DIR / "device_discovery_decisions.json"
 SYSTEM_MODE_FILE = DATA_DIR / "system_mode.json"
+SECURITY_OUTBOX_FILE = DATA_DIR / "security_alert_outbox.sqlite3"
 
 INTERVAL = int(os.getenv("MONITOR_INTERVAL", "30"))
 CONFIRM_FAILURES = int(os.getenv("CONFIRM_FAILURES", "2"))
@@ -30,6 +31,11 @@ STALE_REACHABILITY = int(os.getenv("STALE_REACHABILITY_SECONDS", "120"))
 OUTAGE_GAP_SECONDS = int(os.getenv("OUTAGE_GAP_SECONDS", "180"))
 RECOVERY_STABILIZATION_SECONDS = int(os.getenv("RECOVERY_STABILIZATION_SECONDS", "120"))
 RECOVERY_REQUIRED_HEALTHY_CYCLES = int(os.getenv("RECOVERY_REQUIRED_HEALTHY_CYCLES", "2"))
+SECURITY_INFO_RETENTION_DAYS = max(1, int(os.getenv("SECURITY_INFO_RETENTION_DAYS", "90")))
+SECURITY_CRITICAL_POLICY_ENABLED = os.getenv("SECURITY_CRITICAL_POLICY_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+SECURITY_CRITICAL_SIGNATURE_IDS = {
+    value.strip() for value in os.getenv("SECURITY_CRITICAL_SIGNATURE_IDS", "").split(",") if value.strip()
+}
 DEVICE_CONFIRM_FAILURES = int(os.getenv("DEVICE_CONFIRM_FAILURES", "5"))
 DEVICE_CONFIRM_RECOVERIES = int(os.getenv("DEVICE_CONFIRM_RECOVERIES", "2"))
 
@@ -1418,6 +1424,68 @@ def reconcile_persisted_service_state(db, key, event_base, item, last_cycle_at=N
     return {"incidents": incidents, "continuous_event_id": continuous_event_id}
 
 
+def consume_security_outbox(db=DB, path=SECURITY_OUTBOX_FILE, limit=100):
+    """Persist pending Security observations before acknowledging the shared outbox row."""
+    if not path.is_file():
+        return 0
+    connection = sqlite3.connect(path, timeout=5)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA busy_timeout=5000")
+    try:
+        pending = connection.execute(
+            "SELECT event_uuid, first_seen, last_seen, repeat_count, revision, details_json "
+            "FROM security_alerts WHERE delivered_at IS NULL ORDER BY first_seen, event_uuid LIMIT ?",
+            (max(1, min(int(limit), 1000)),),
+        ).fetchall()
+        persisted = 0
+        for item in pending:
+            details = json.loads(item["details_json"] or "{}")
+            observed = details.get("event") if isinstance(details.get("event"), dict) else {}
+            device = details.get("device") if isinstance(details.get("device"), dict) else {}
+            mac = str(device.get("mac") or "").strip()
+            local_ip = str(observed.get("local_ip") or "").strip()
+            entity_type = "device" if mac else ("network_endpoint" if local_ip else None)
+            entity_id = mac or local_ip or None
+            entity_name = str(device.get("name") or local_ip or "Security observation")
+            details["aggregation"] = {
+                "first_seen": item["first_seen"],
+                "last_seen": item["last_seen"],
+                "repeat_count": int(item["repeat_count"]),
+                "window_seconds": int(details.get("aggregation_window_seconds") or 300),
+            }
+            signature_id = str(observed.get("signature_id") or "")
+            promoted = SECURITY_CRITICAL_POLICY_ENABLED and signature_id in SECURITY_CRITICAL_SIGNATURE_IDS
+            details["sentinel_policy"] = {
+                "critical_policy_enabled": SECURITY_CRITICAL_POLICY_ENABLED,
+                "promoted_by_signature_id": promoted,
+            }
+            db.record(
+                event_uuid=item["event_uuid"],
+                occurred_at=item["first_seen"],
+                event_type="security.alert",
+                severity="CRITICO" if promoted else "INFO",
+                source="security_collector",
+                entity_type=entity_type,
+                entity_id=entity_id,
+                entity_name=entity_name,
+                lifecycle_status="instant",
+                notification_policy="silent",
+                channels_requested=[],
+                details=details,
+            )
+            with connection:
+                cursor = connection.execute(
+                    "UPDATE security_alerts SET delivered_at=strftime('%s','now') "
+                    "WHERE event_uuid=? AND revision=? AND delivered_at IS NULL",
+                    (item["event_uuid"], item["revision"]),
+                )
+            if cursor.rowcount:
+                persisted += 1
+        return persisted
+    finally:
+        connection.close()
+
+
 def main():
     state = load_state()
     state.setdefault("services", {})
@@ -1472,10 +1540,23 @@ def main():
         "radice Sentinel + percorso di osservazione strutturale"
     )
 
+    last_security_retention = 0.0
     while True:
         cycle_started_at = now()
         snapshot = checks()
         save_monitoring_status(snapshot)
+        try:
+            consume_security_outbox()
+        except Exception as exc:
+            print(f"Security outbox delivery deferred: {type(exc).__name__}", flush=True)
+        if time.monotonic() - last_security_retention >= 86400:
+            try:
+                pruned = DB.prune_security_info(SECURITY_INFO_RETENTION_DAYS)
+                if pruned:
+                    print(f"Security INFO retention: {pruned} eventi scaduti rimossi.", flush=True)
+                last_security_retention = time.monotonic()
+            except Exception as exc:
+                print(f"Security INFO retention deferred: {type(exc).__name__}", flush=True)
         changed = []
         topology_nodes, topology_parents = topology_runtime()
 

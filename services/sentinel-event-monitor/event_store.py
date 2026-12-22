@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json, sqlite3, uuid
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 def now_iso():
@@ -68,12 +68,20 @@ class EventStore:
             CREATE INDEX IF NOT EXISTS idx_events_occurred_at ON events(occurred_at DESC);
             CREATE INDEX IF NOT EXISTS idx_events_correlation ON events(correlation_key);
             CREATE INDEX IF NOT EXISTS idx_events_lifecycle ON events(lifecycle_status);
+            CREATE TABLE IF NOT EXISTS event_monitor_meta (
+              key TEXT PRIMARY KEY,
+              value TEXT NOT NULL
+            );
             ''')
+            c.execute(
+                "INSERT OR IGNORE INTO event_monitor_meta(key, value) VALUES ('security_retention_start', ?)",
+                (now_iso(),),
+            )
 
     def record(self, **kw):
         now = now_iso()
         values = {
-            "event_uuid": str(uuid.uuid4()),
+            "event_uuid": str(kw.get("event_uuid") or uuid.uuid4()),
             "occurred_at": kw.get("occurred_at") or now,
             "recorded_at": now,
             "event_type": kw["event_type"],
@@ -101,8 +109,13 @@ class EventStore:
         cols = ",".join(values)
         qs = ",".join("?" for _ in values)
         with self.conn() as c:
-            cur = c.execute(f"INSERT INTO events ({cols}) VALUES ({qs})", tuple(values.values()))
-            return int(cur.lastrowid)
+            c.execute(
+                f"INSERT INTO events ({cols}) VALUES ({qs}) "
+                "ON CONFLICT(event_uuid) DO UPDATE SET details_json=excluded.details_json, recorded_at=excluded.recorded_at",
+                tuple(values.values()),
+            )
+            row = c.execute("SELECT id FROM events WHERE event_uuid=?", (values["event_uuid"],)).fetchone()
+            return int(row[0])
 
     def resolve(self, event_id, ended_at, duration_seconds):
         with self.conn() as c:
@@ -203,3 +216,32 @@ class EventStore:
                 "UPDATE events SET notification_policy=?, parent_event_id=? WHERE id=? AND lifecycle_status='open'",
                 (notification_policy, parent_event_id, event_id),
             )
+
+    def prune_security_info(self, retention_days=90, now=None):
+        """Prune only new, silent Security INFO observations; preserve all pre-policy history."""
+        now = now or datetime.now().astimezone()
+        cutoff = (now - timedelta(days=max(1, int(retention_days)))).isoformat(timespec="seconds")
+        with self.conn() as c:
+            marker = c.execute(
+                "SELECT value FROM event_monitor_meta WHERE key='security_retention_start'"
+            ).fetchone()
+            if not marker:
+                return 0
+            rows = c.execute(
+                """SELECT id FROM events
+                   WHERE source='security_collector' AND event_type='security.alert'
+                     AND severity='INFO' AND notification_policy='silent'
+                     AND lifecycle_status='instant'
+                     AND julianday(occurred_at) < julianday(?)
+                     AND julianday(occurred_at) >= julianday(?)""",
+                (cutoff, marker[0]),
+            ).fetchall()
+            ids = [int(row[0]) for row in rows]
+            tables = {row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if ids:
+                placeholders = ",".join("?" for _ in ids)
+                for table in ("event_reads", "event_acknowledgements"):
+                    if table in tables:
+                        c.execute(f"DELETE FROM {table} WHERE event_id IN ({placeholders})", ids)
+                c.execute(f"DELETE FROM events WHERE id IN ({placeholders})", ids)
+            return len(ids)

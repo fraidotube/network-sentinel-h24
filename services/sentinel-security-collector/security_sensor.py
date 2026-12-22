@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import ipaddress
+import hashlib
+import glob
 import json
 import os
+import sqlite3
 import time
 import urllib.request
 import urllib.parse
@@ -12,14 +15,23 @@ from pathlib import Path
 from typing import Any
 
 EVE_PATH = Path(os.getenv("SURICATA_EVE_PATH", "/suricata/eve.json"))
+EVE_GLOB = os.getenv("SURICATA_EVE_GLOB", str(EVE_PATH.parent / "eve*.json"))
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
 SNAPSHOT_PATH = DATA_DIR / "security_sensor_snapshot.json"
+OUTBOX_PATH = DATA_DIR / "security_alert_outbox.sqlite3"
 HOME_NET = ipaddress.ip_network(os.getenv("SECURITY_HOME_NET", "192.0.2.0/24"), strict=False)
 WINDOW_HOURS = max(1, int(os.getenv("SECURITY_WINDOW_HOURS", "24")))
 SNAPSHOT_INTERVAL = max(2, int(os.getenv("SECURITY_SNAPSHOT_INTERVAL", "5")))
 INITIAL_SCAN_BYTES = max(1_048_576, int(os.getenv("SECURITY_INITIAL_SCAN_BYTES", str(64 * 1024 * 1024))))
 MAX_RECORDS = max(1000, int(os.getenv("SECURITY_MAX_RECORDS", "50000")))
-VERSION = "1.1.0-alpha2"
+OUTBOX_MAX_PENDING = max(100, int(os.getenv("SECURITY_OUTBOX_MAX_PENDING", "10000")))
+OUTBOX_MAX_ROWS = max(OUTBOX_MAX_PENDING, int(os.getenv("SECURITY_OUTBOX_MAX_ROWS", "20000")))
+OUTBOX_MAX_SEEN = max(OUTBOX_MAX_PENDING, int(os.getenv("SECURITY_OUTBOX_MAX_SEEN", "100000")))
+OUTBOX_RETENTION_SECONDS = max(86400, int(os.getenv("SECURITY_OUTBOX_RETENTION_SECONDS", "604800")))
+EVE_RETENTION_DAYS = max(1, int(os.getenv("SECURITY_EVE_RETENTION_DAYS", "30")))
+EVE_CHECKPOINT_LINES = 128
+ALERT_AGGREGATION_SECONDS = 300
+VERSION = "1.1.0-alpha6"
 URLHAUS_ENABLED = os.getenv("SECURITY_URLHAUS_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"}
 URLHAUS_URL_TEMPLATE = os.getenv(
     "SECURITY_URLHAUS_URL",
@@ -39,9 +51,14 @@ urlhaus_status = "not_checked"
 urlhaus_last_refresh_monotonic = 0.0
 
 records: deque[dict[str, Any]] = deque(maxlen=MAX_RECORDS)
+record_ids: set[str] = set()
+outbox_schema_paths: set[str] = set()
 parser_errors = 0
 raw_events_total = 0
 truncated_by_capacity = False
+outbox_overflow_total = 0
+outbox_persistence_errors = 0
+window_started_at_epoch = time.time()
 initial_scan_partial = False
 last_event_at: str | None = None
 last_stats: dict[str, Any] = {}
@@ -461,28 +478,417 @@ def normalize_event(event: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-def append_event(event: dict[str, Any]) -> None:
-    global parser_errors, raw_events_total, last_event_at, truncated_by_capacity
-    raw_events_total += 1
-    last_event_at = str(event.get("timestamp") or last_event_at or "") or None
+def _outbox_connection(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path, timeout=5)
+    connection.execute("PRAGMA busy_timeout=5000")
+    journal_mode = str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+    if journal_mode != "wal":
+        connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA synchronous=FULL")
+    schema_key = str(path.resolve())
+    if schema_key in outbox_schema_paths:
+        return connection
+    connection.executescript("""
+        CREATE TABLE IF NOT EXISTS security_alerts (
+            event_uuid TEXT PRIMARY KEY,
+            group_key TEXT NOT NULL,
+            first_seen TEXT NOT NULL,
+            last_seen TEXT NOT NULL,
+            repeat_count INTEGER NOT NULL,
+            revision INTEGER NOT NULL,
+            details_json TEXT NOT NULL,
+            delivered_at REAL
+        );
+        CREATE TABLE IF NOT EXISTS security_seen (
+            source_event_id TEXT PRIMARY KEY,
+            event_uuid TEXT NOT NULL,
+            seen_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS security_outbox_meta (
+            key TEXT PRIMARY KEY,
+            value INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS security_overflow (
+            slot INTEGER PRIMARY KEY CHECK(slot=1),
+            source_event_id TEXT NOT NULL,
+            event_json TEXT NOT NULL,
+            normalized_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS security_source_cursors (
+            file_name TEXT PRIMARY KEY,
+            byte_offset INTEGER NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS security_collector_state (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        INSERT OR IGNORE INTO security_outbox_meta(key, value) VALUES ('overflow_total', 0);
+        INSERT OR IGNORE INTO security_outbox_meta(key, value) VALUES ('collector_initialized', 0);
+        INSERT OR IGNORE INTO security_outbox_meta(key, value) VALUES ('cursor_truncated_total', 0);
+        INSERT OR IGNORE INTO security_outbox_meta(key, value) VALUES ('eve_pruned_total', 0);
+    """)
+    outbox_schema_paths.add(schema_key)
+    return connection
+
+
+def persist_security_alert(event: dict[str, Any], row: dict[str, Any], path: Path = OUTBOX_PATH,
+                           max_pending: int = OUTBOX_MAX_PENDING, max_rows: int = OUTBOX_MAX_ROWS,
+                           max_seen: int = OUTBOX_MAX_SEEN, retention_seconds: int = OUTBOX_RETENTION_SECONDS) -> bool:
+    """Durably enqueue one live alert; content identity is independent of file inode/rotation."""
+    if str(event.get("event_type") or "").lower() != "alert":
+        return True
+    # Suricata engine health diagnostics remain in the technical snapshot only.
+    if str(row.get("signature") or "").startswith("SURICATA "):
+        return True
+    now_epoch = time.time()
+    canonical = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    source_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    identity = {key: row.get(key) for key in (
+        "signature_id", "signature", "local_ip", "remote_ip", "src_port", "dest_port", "proto", "action", "direction"
+    )}
+    timestamp = str(row.get("timestamp") or "")
+    try:
+        event_epoch = float(row.get("epoch") or now_epoch)
+        bucket = str(int(event_epoch) // ALERT_AGGREGATION_SECONDS)
+    except (TypeError, ValueError):
+        bucket = source_id
+    group_key = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + ":" + bucket
+    event_uuid = "security:" + hashlib.sha256(group_key.encode("utf-8")).hexdigest()
+    try:
+        try:
+            mapped = device_index().get(str(row.get("local_ip") or ""))
+            device = ({"mac": mapped.get("mac"), "name": mapped.get("name"),
+                       "registered": bool(mapped.get("registered"))} if isinstance(mapped, dict) else None)
+        except Exception:
+            device = None
+        connection = _outbox_connection(path)
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("DELETE FROM security_alerts WHERE delivered_at IS NOT NULL AND delivered_at < ?",
+                               (now_epoch - retention_seconds,))
+            connection.execute("DELETE FROM security_seen WHERE seen_at < ?", (now_epoch - retention_seconds,))
+            if connection.execute("SELECT 1 FROM security_seen WHERE source_event_id=?", (source_id,)).fetchone():
+                connection.execute("DELETE FROM security_overflow WHERE source_event_id=?", (source_id,))
+                connection.commit()
+                return True
+            seen_count = connection.execute("SELECT COUNT(*) FROM security_seen").fetchone()[0]
+            existing = connection.execute("SELECT repeat_count, revision, details_json FROM security_alerts WHERE event_uuid=?",
+                                          (event_uuid,)).fetchone()
+            pending_count = connection.execute("SELECT COUNT(*) FROM security_alerts WHERE delivered_at IS NULL").fetchone()[0]
+            total_count = connection.execute("SELECT COUNT(*) FROM security_alerts").fetchone()[0]
+            full = seen_count >= max_seen or (existing is None and (pending_count >= max_pending or total_count >= max_rows))
+            held = connection.execute("SELECT source_event_id FROM security_overflow WHERE slot=1").fetchone()
+            if full:
+                if held and held[0] == source_id:
+                    connection.commit()
+                    return False
+                if not held:
+                    connection.execute("INSERT INTO security_overflow(slot, source_event_id, event_json, normalized_json) "
+                                       "VALUES (1, ?, ?, ?)",
+                                       (source_id, canonical, json.dumps(row, ensure_ascii=False)))
+                    connection.execute("UPDATE security_outbox_meta SET value=value+1 WHERE key='overflow_total'")
+                connection.commit()
+                return False
+            if held:
+                if held[0] != source_id:
+                    connection.commit()
+                    return False
+                connection.execute("DELETE FROM security_overflow WHERE slot=1")
+            details = {
+                "event": row,
+                "suricata_severity": row.get("suricata_severity"),
+                "suricata_severities": [row.get("suricata_severity")],
+                "suricata_action": row.get("action"),
+                "device": device,
+                "aggregation_window_seconds": ALERT_AGGREGATION_SECONDS,
+            }
+            if existing:
+                previous = json.loads(existing[2])
+                details = dict(previous)
+                details["event"] = row
+                details["suricata_severity"] = row.get("suricata_severity")
+                severities = list(details.get("suricata_severities") or [])
+                if row.get("suricata_severity") not in severities:
+                    severities.append(row.get("suricata_severity"))
+                details["suricata_severities"] = severities
+                details["suricata_action"] = row.get("action")
+                details["device"] = device
+                details["aggregation_window_seconds"] = ALERT_AGGREGATION_SECONDS
+                repeat_count = int(existing[0]) + 1
+                revision = int(existing[1]) + 1
+                connection.execute("""UPDATE security_alerts SET last_seen=?, repeat_count=?, revision=?,
+                    details_json=?, delivered_at=NULL WHERE event_uuid=?""",
+                    (timestamp, repeat_count, revision, json.dumps(details, ensure_ascii=False), event_uuid))
+            else:
+                connection.execute("""INSERT INTO security_alerts(event_uuid, group_key, first_seen, last_seen,
+                    repeat_count, revision, details_json, delivered_at) VALUES (?, ?, ?, ?, 1, 1, ?, NULL)""",
+                    (event_uuid, group_key, timestamp, timestamp, json.dumps(details, ensure_ascii=False)))
+            connection.execute("INSERT INTO security_seen(source_event_id, event_uuid, seen_at) VALUES (?, ?, ?)",
+                               (source_id, event_uuid, now_epoch))
+            connection.commit()
+            return True
+        finally:
+            connection.close()
+    except Exception:
+        return False
+
+
+def outbox_status(path: Path = OUTBOX_PATH) -> dict[str, int]:
+    try:
+        connection = _outbox_connection(path)
+        try:
+            pending = int(connection.execute("SELECT COUNT(*) FROM security_alerts WHERE delivered_at IS NULL").fetchone()[0])
+            overflow = int(connection.execute("SELECT value FROM security_outbox_meta WHERE key='overflow_total'").fetchone()[0])
+            overflow_pending = int(connection.execute("SELECT COUNT(*) FROM security_overflow").fetchone()[0])
+            truncated = int(connection.execute("SELECT value FROM security_outbox_meta WHERE key='cursor_truncated_total'").fetchone()[0])
+            eve_pruned = int(connection.execute("SELECT value FROM security_outbox_meta WHERE key='eve_pruned_total'").fetchone()[0])
+            return {"pending": pending, "overflow_total": overflow, "overflow_pending": overflow_pending,
+                    "cursor_truncated_total": truncated, "eve_pruned_total": eve_pruned,
+                    "limit": OUTBOX_MAX_PENDING}
+        finally:
+            connection.close()
+    except Exception:
+        return {"pending": -1, "overflow_total": outbox_overflow_total, "overflow_pending": -1,
+                "limit": OUTBOX_MAX_PENDING}
+
+
+def prune_security_outbox(path: Path = OUTBOX_PATH, now_epoch: float | None = None,
+                          retention_seconds: int = OUTBOX_RETENTION_SECONDS) -> tuple[int, int]:
+    cutoff = (time.time() if now_epoch is None else now_epoch) - max(3600, int(retention_seconds))
+    connection = _outbox_connection(path)
+    try:
+        with connection:
+            alerts = connection.execute(
+                "DELETE FROM security_alerts WHERE delivered_at IS NOT NULL AND delivered_at < ?", (cutoff,)
+            ).rowcount
+            seen = connection.execute("DELETE FROM security_seen WHERE seen_at < ?", (cutoff,)).rowcount
+        return int(alerts), int(seen)
+    finally:
+        connection.close()
+
+
+def retry_security_overflow(path: Path = OUTBOX_PATH) -> bool:
+    """Move the reserved durable overflow slot into the bounded outbox when space returns."""
+    try:
+        connection = _outbox_connection(path)
+        try:
+            held = connection.execute("SELECT event_json, normalized_json FROM security_overflow WHERE slot=1").fetchone()
+        finally:
+            connection.close()
+        if not held:
+            return True
+        return persist_security_alert(json.loads(held[0]), json.loads(held[1]), path)
+    except Exception:
+        return False
+
+
+def _eve_file_order(file_name: str) -> tuple[int, str]:
+    # Keep the legacy eve.json first; Suricata's timestamped eve-*.json files sort chronologically.
+    return (0, "") if file_name == EVE_PATH.name else (1, file_name)
+
+
+def _initialize_eve_checkpoint(files: list[Path], path: Path = OUTBOX_PATH) -> None:
+    connection = _outbox_connection(path)
+    try:
+        with connection:
+            row = connection.execute(
+                "SELECT value FROM security_collector_state WHERE key='initialized'"
+            ).fetchone()
+            if row:
+                return
+            latest = max(files, key=lambda item: _eve_file_order(item.name), default=None)
+            if latest is not None:
+                # The first timestamped generation is created by the new rotation policy;
+                # replay only that bounded hourly generation. Never import legacy eve.json history.
+                initial_offset = 0 if latest.name.startswith("eve-") and latest.name.endswith(".json") else latest.stat().st_size
+                connection.execute(
+                    "INSERT OR REPLACE INTO security_source_cursors(file_name, byte_offset, updated_at) VALUES (?, ?, ?)",
+                    (latest.name, initial_offset, time.time()),
+                )
+            connection.execute(
+                "INSERT OR REPLACE INTO security_collector_state(key, value) VALUES ('last_file', ?)",
+                (latest.name if latest else "",),
+            )
+            connection.execute(
+                "INSERT OR REPLACE INTO security_collector_state(key, value) VALUES ('initialized', '1')"
+            )
+    finally:
+        connection.close()
+
+
+def _save_eve_cursor(file_name: str, offset: int, path: Path = OUTBOX_PATH) -> None:
+    connection = _outbox_connection(path)
+    try:
+        with connection:
+            connection.execute(
+                "INSERT INTO security_source_cursors(file_name, byte_offset, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(file_name) DO UPDATE SET byte_offset=excluded.byte_offset, updated_at=excluded.updated_at",
+                (file_name, offset, time.time()),
+            )
+            last = connection.execute(
+                "SELECT value FROM security_collector_state WHERE key='last_file'"
+            ).fetchone()
+            if not last or _eve_file_order(file_name) > _eve_file_order(str(last[0])):
+                connection.execute(
+                    "INSERT OR REPLACE INTO security_collector_state(key, value) VALUES ('last_file', ?)",
+                    (file_name,),
+                )
+    finally:
+        connection.close()
+
+
+def process_eve_files(pattern: str = EVE_GLOB, path: Path = OUTBOX_PATH, max_lines: int = 5000) -> bool:
+    """Tail checkpointed Suricata generations; first start checkpoints the newest file at EOF."""
+    files = sorted((Path(name) for name in glob.glob(pattern) if Path(name).is_file()),
+                   key=lambda item: _eve_file_order(item.name))
+    _initialize_eve_checkpoint(files, path)
+    connection = _outbox_connection(path)
+    try:
+        last_row = connection.execute(
+            "SELECT value FROM security_collector_state WHERE key='last_file'"
+        ).fetchone()
+        last_file = str(last_row[0]) if last_row else ""
+        cursors = {str(name): int(offset) for name, offset in connection.execute(
+            "SELECT file_name, byte_offset FROM security_source_cursors"
+        ).fetchall()}
+    finally:
+        connection.close()
+
+    processed = 0
+    for source in files:
+        cursor = cursors.get(source.name)
+        if cursor is None:
+            if not last_file or _eve_file_order(source.name) > _eve_file_order(last_file):
+                cursor = 0
+            else:
+                continue
+        size = source.stat().st_size
+        if size < cursor:
+            connection = _outbox_connection(path)
+            try:
+                with connection:
+                    connection.execute(
+                        "UPDATE security_outbox_meta SET value=value+1 WHERE key='cursor_truncated_total'"
+                    )
+            finally:
+                connection.close()
+            cursor = 0
+            _save_eve_cursor(source.name, 0, path)
+        persisted_cursor = cursor
+        checkpoint_offset = cursor
+        lines_since_checkpoint = 0
+        with source.open("rb") as handle:
+            handle.seek(cursor)
+            while processed < max_lines:
+                line_start = handle.tell()
+                raw = handle.readline()
+                if not raw or not raw.endswith(b"\n"):
+                    break
+                event = None
+                try:
+                    event = json.loads(raw.decode("utf-8", errors="replace"))
+                    if isinstance(event, dict) and not append_event(event):
+                        return False
+                except Exception:
+                    globals()["parser_errors"] += 1
+                checkpoint_offset = handle.tell()
+                processed += 1
+                lines_since_checkpoint += 1
+                # Persist every alert before advancing its source cursor. Batch only
+                # non-alert telemetry/diagnostics to avoid one FULL-sync per EVE line.
+                if isinstance(event, dict) and str(event.get("event_type") or "").lower() == "alert":
+                    _save_eve_cursor(source.name, checkpoint_offset, path)
+                    persisted_cursor = checkpoint_offset
+                    lines_since_checkpoint = 0
+                elif lines_since_checkpoint >= EVE_CHECKPOINT_LINES:
+                    _save_eve_cursor(source.name, checkpoint_offset, path)
+                    persisted_cursor = checkpoint_offset
+                    lines_since_checkpoint = 0
+                if handle.tell() <= line_start:
+                    break
+        if checkpoint_offset > persisted_cursor:
+            _save_eve_cursor(source.name, checkpoint_offset, path)
+        last_file = source.name if _eve_file_order(source.name) > _eve_file_order(last_file) else last_file
+    return True
+
+
+def prune_rotated_eve_files(pattern: str = EVE_GLOB, path: Path = OUTBOX_PATH,
+                            retention_days: int = EVE_RETENTION_DAYS, now_epoch: float | None = None) -> int:
+    """Delete only old, fully checkpointed timestamped generations; never touch legacy eve.json."""
+    files = [Path(name) for name in glob.glob(pattern) if Path(name).is_file()]
+    latest = max(files, key=lambda item: _eve_file_order(item.name), default=None)
+    connection = _outbox_connection(path)
+    try:
+        cursors = {str(name): int(offset) for name, offset in connection.execute(
+            "SELECT file_name, byte_offset FROM security_source_cursors"
+        ).fetchall()}
+    finally:
+        connection.close()
+    cutoff = (time.time() if now_epoch is None else now_epoch) - max(1, int(retention_days)) * 86400
+    deleted = 0
+    for source in files:
+        if source.name == EVE_PATH.name or not source.name.startswith("eve-") or source == latest:
+            continue
+        size = source.stat().st_size
+        if cursors.get(source.name, -1) < size or source.stat().st_mtime >= cutoff:
+            continue
+        source.unlink()
+        deleted += 1
+        connection = _outbox_connection(path)
+        try:
+            with connection:
+                connection.execute("DELETE FROM security_source_cursors WHERE file_name=?", (source.name,))
+                connection.execute("UPDATE security_outbox_meta SET value=value+1 WHERE key='eve_pruned_total'")
+        finally:
+            connection.close()
+    return deleted
+
+
+def append_event(event: dict[str, Any], *, persist_alert: bool = True) -> bool:
+    global parser_errors, raw_events_total, last_event_at, truncated_by_capacity, outbox_persistence_errors
     try:
         row = normalize_event(event)
     except Exception:
         parser_errors += 1
-        return
+        return True
     if row is not None:
+        if row.get("event_type") == "alert" and persist_alert and not persist_security_alert(event, row, OUTBOX_PATH):
+            outbox_persistence_errors += 1
+            return False
+        source_id = hashlib.sha256(json.dumps(event, sort_keys=True, separators=(",", ":"),
+                                            ensure_ascii=False).encode("utf-8")).hexdigest()
+        if source_id in record_ids:
+            return True
+        row["_record_id"] = source_id
+        raw_events_total += 1
+        last_event_at = str(event.get("timestamp") or last_event_at or "") or None
         if len(records) == records.maxlen:
             truncated_by_capacity = True
+            old_id = records[0].get("_record_id")
+            if old_id:
+                record_ids.discard(str(old_id))
         records.append(row)
+        record_ids.add(source_id)
+    else:
+        raw_events_total += 1
+        last_event_at = str(event.get("timestamp") or last_event_at or "") or None
+    return True
 
 
 def prune() -> None:
     cutoff = (now_utc() - timedelta(hours=WINDOW_HOURS)).timestamp()
     while records and float(records[0].get("epoch") or 0) < cutoff:
-        records.popleft()
+        removed = records.popleft()
+        old_id = removed.get("_record_id")
+        if old_id:
+            record_ids.discard(str(old_id))
 
 
 def build_snapshot() -> dict[str, Any]:
+    eve_files = [Path(name) for name in glob.glob(EVE_GLOB) if Path(name).is_file()]
+    latest_eve = max(eve_files, key=lambda item: _eve_file_order(item.name), default=EVE_PATH)
     prune()
     devices_by_ip = device_index()
     per_ip: dict[str, dict[str, Any]] = {}
@@ -650,13 +1056,14 @@ def build_snapshot() -> dict[str, Any]:
         "coverage": {
             "oldest_event_at": iso(oldest),
             "latest_event_at": iso(latest),
-            "partial": bool(initial_scan_partial or truncated_by_capacity),
+            "partial": bool(initial_scan_partial or truncated_by_capacity or
+                             time.time() - window_started_at_epoch < WINDOW_HOURS * 3600),
             "max_records": MAX_RECORDS,
             "records_in_memory": len(records),
         },
         "sensor": {
-            "eve_path": str(EVE_PATH),
-            "eve_present": EVE_PATH.is_file(),
+            "eve_path": str(latest_eve),
+            "eve_present": bool(eve_files) or EVE_PATH.is_file(),
             "last_event_at": last_event_at,
             "raw_events_total_since_collector_start": raw_events_total,
             "parser_errors": parser_errors,
@@ -696,18 +1103,23 @@ def build_snapshot() -> dict[str, Any]:
         "recent_dns": recent_dns,
         "recent_threat_intel": recent_threat_intel,
         "devices": devices,
+        "alert_outbox": {**outbox_status(), "persistence_errors": outbox_persistence_errors,
+                          "retention_seconds": OUTBOX_RETENTION_SECONDS,
+                          "eve_retention_days": EVE_RETENTION_DAYS},
     }
 
 
 def initial_scan() -> int:
     global initial_scan_partial
-    if not EVE_PATH.is_file():
+    files = [Path(name) for name in glob.glob(EVE_GLOB) if Path(name).is_file()]
+    source = max(files, key=lambda item: _eve_file_order(item.name), default=EVE_PATH)
+    if not source.is_file():
         return 0
-    size = EVE_PATH.stat().st_size
+    size = source.stat().st_size
     start = max(0, size - INITIAL_SCAN_BYTES)
     initial_scan_partial = start > 0
     count = 0
-    with EVE_PATH.open("rb") as fh:
+    with source.open("rb") as fh:
         if start:
             fh.seek(start)
             fh.readline()
@@ -717,7 +1129,7 @@ def initial_scan() -> int:
                 if isinstance(event, dict):
                     ts = parse_ts(event.get("timestamp"))
                     if ts and ts >= now_utc() - timedelta(hours=WINDOW_HOURS):
-                        append_event(event)
+                        append_event(event, persist_alert=False)
                         count += 1
             except Exception:
                 continue
@@ -729,41 +1141,48 @@ def run() -> None:
     print(f"Sentinel Security Collector {VERSION} avviato; EVE={EVE_PATH}; HOME_NET={HOME_NET}", flush=True)
     load_urlhaus_cache()
     refresh_urlhaus(force=True)
+    startup_files = [Path(name) for name in glob.glob(EVE_GLOB) if Path(name).is_file()]
+    _initialize_eve_checkpoint(startup_files)
     scanned = initial_scan()
     print(f"Initial EVE scan: {scanned} eventi nella finestra", flush=True)
     atomic_write_json(SNAPSHOT_PATH, build_snapshot())
 
-    fh = None
-    inode = None
-    pos = 0
     last_snapshot = 0.0
+    last_outbox_warning = 0.0
+    last_outbox_retention = 0.0
+    last_eve_retention = 0.0
     while True:
         try:
             refresh_urlhaus()
-            if not EVE_PATH.is_file():
+            if not retry_security_overflow():
+                if time.monotonic() - last_outbox_warning >= 60:
+                    print("Security outbox overflow persistente: lettura EVE sospesa in attesa di spazio.", flush=True)
+                    last_outbox_warning = time.monotonic()
                 if time.monotonic() - last_snapshot >= SNAPSHOT_INTERVAL:
                     atomic_write_json(SNAPSHOT_PATH, build_snapshot())
                     last_snapshot = time.monotonic()
                 time.sleep(1)
                 continue
-            stat = EVE_PATH.stat()
-            if fh is None or inode != stat.st_ino or stat.st_size < pos:
-                if fh is not None:
-                    fh.close()
-                fh = EVE_PATH.open("r", encoding="utf-8", errors="replace")
-                inode = stat.st_ino
-                fh.seek(0, os.SEEK_END)
-                pos = fh.tell()
-            line = fh.readline()
-            if line:
-                pos = fh.tell()
-                try:
-                    event = json.loads(line)
-                    if isinstance(event, dict):
-                        append_event(event)
-                except Exception:
-                    globals()["parser_errors"] += 1
+            if not process_eve_files():
+                if time.monotonic() - last_outbox_warning >= 60:
+                    print("Security outbox pieno o non scrivibile: checkpoint EVE mantenuto, lettura in attesa.", flush=True)
+                    last_outbox_warning = time.monotonic()
+                time.sleep(1)
                 continue
+            if time.monotonic() - last_outbox_retention >= 86400:
+                try:
+                    prune_security_outbox()
+                    last_outbox_retention = time.monotonic()
+                except Exception as exc:
+                    print(f"Security outbox retention deferred: {type(exc).__name__}", flush=True)
+            if time.monotonic() - last_eve_retention >= 86400:
+                try:
+                    pruned_files = prune_rotated_eve_files()
+                    if pruned_files:
+                        print(f"Security EVE retention: {pruned_files} file ruotati e checkpointati rimossi.", flush=True)
+                    last_eve_retention = time.monotonic()
+                except Exception as exc:
+                    print(f"Security EVE retention deferred: {type(exc).__name__}", flush=True)
             if time.monotonic() - last_snapshot >= SNAPSHOT_INTERVAL:
                 atomic_write_json(SNAPSHOT_PATH, build_snapshot())
                 last_snapshot = time.monotonic()
