@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 import csv, io, json, os, sqlite3, subprocess, time, urllib.request, urllib.parse
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +15,7 @@ KUMA_STATUS_FILE = DATA_DIR / "kuma_status.json"
 KUMA_POLICIES_FILE = DATA_DIR / "kuma_service_policies.json"
 KUMA_BINDINGS_FILE = DATA_DIR / "kuma_device_bindings.json"
 MONITORING_STATUS_FILE = DATA_DIR / "monitoring_status.json"
-EVENT_MONITOR_VERSION = "2.0.0-alpha4"
+EVENT_MONITOR_VERSION = "2.0.0-alpha5"
 REACHABILITY_FILE = DATA_DIR / "reachability.json"
 AUTHORIZED_FILE = DATA_DIR / "authorized_hosts.json"
 STATE_NOTIFICATIONS_FILE = DATA_DIR / "state_notifications.json"
@@ -560,6 +560,24 @@ def load_topology():
         return data if isinstance(data, dict) else {}
     except Exception:
         return {}
+
+
+def topology_is_available():
+    try:
+        data = json.loads(TOPOLOGY_FILE.read_text(encoding="utf-8"))
+        return isinstance(data, dict) and isinstance(data.get("nodes"), list)
+    except Exception:
+        return False
+
+
+def stale_topology_drift_keys(state, drift_now, topology_available):
+    """Only a readable topology can prove a declared drift condition vanished."""
+    if not topology_available:
+        return []
+    return [
+        key for key, item in state.get("topology_drift", {}).items()
+        if key not in drift_now and isinstance(item, dict) and item.get("open_event_id")
+    ]
 
 
 def topology_runtime():
@@ -1486,6 +1504,79 @@ def consume_security_outbox(db=DB, path=SECURITY_OUTBOX_FILE, limit=100):
         connection.close()
 
 
+def process_discovery_poll(state, pending_recovery=None):
+    """Apply one discovery snapshot without coupling it to topology availability."""
+    pending = pending_devices()
+    auth = set(authorized_names())
+    ignored = ignored_discoveries()
+    current_discovery = set(pending) - auth - ignored
+    discoveries = state.setdefault("discoveries", {})
+    for mac in sorted(current_discovery):
+        dev = pending.get(mac, {})
+        item = discoveries.setdefault(mac, {"open_event_id": None, "started_at": None, "notified": False})
+        if item.get("open_event_id"):
+            continue
+        ts = now().isoformat(timespec="seconds")
+        name = str(dev.get("hostname") or dev.get("name") or mac).strip() or mac
+        details = {
+            "ip": str(dev.get("ip") or "none"),
+            "hostname": str(dev.get("hostname") or ""),
+            "interface": dev.get("interface"),
+        }
+        event_id = DB.record(
+            event_type="device.discovered",
+            severity="INFO",
+            source="event_monitor",
+            entity_type="device",
+            entity_id=mac,
+            entity_name=name,
+            previous_state=None,
+            new_state="PENDING",
+            lifecycle_status="open",
+            started_at=ts,
+            correlation_key=f"device_discovery:{mac}",
+            notification_policy="centralized",
+            channels_requested=["telegram", "fcm"],
+            details=details,
+        )
+        item["open_event_id"], item["started_at"] = event_id, ts
+        if pending_recovery is None and not emergency_active():
+            keyboard = {
+                "inline_keyboard": [
+                    [{"text": "REGISTRA DISPOSITIVO", "callback_data": f"register|{mac}"}],
+                    [{"text": "REGISTRA E ASSEGNA NOME", "callback_data": f"regname|{mac}"}],
+                    [{"text": "LASCIA SCONOSCIUTO", "callback_data": f"ignore|{mac}"}],
+                ]
+            }
+            t_status, t_error, f_status, f_error = notify(
+                "Network Sentinel — NUOVO DISPOSITIVO",
+                f"Dispositivo: {name}\nIP: {details['ip']}\nMAC: {mac}",
+                "devices",
+                reply_markup=keyboard,
+            )
+            DB.update_notification_result(
+                event_id, ["telegram", "fcm"],
+                t_status, t_error, f_status, f_error,
+            )
+            item["notified"] = True
+
+    for mac, item in list(discoveries.items()):
+        if mac in current_discovery or not isinstance(item, dict):
+            continue
+        if item.get("open_event_id"):
+            ended_at = now().isoformat(timespec="seconds")
+            duration = None
+            if item.get("started_at"):
+                try:
+                    duration = int((now() - datetime.fromisoformat(item["started_at"])).total_seconds())
+                except Exception:
+                    pass
+            DB.resolve(item["open_event_id"], ended_at, duration)
+        item["open_event_id"], item["started_at"] = None, None
+        item["notified"] = False
+    return current_discovery
+
+
 def main():
     state = load_state()
     state.setdefault("services", {})
@@ -1725,7 +1816,8 @@ def main():
         # V1.0.1 - Topology drift: una porta fisica dichiarata libera non viene
         # ignorata. Se SNMP la vede UP, Event Monitor apre un evento autonomo.
         drift_changes = []
-        drift_now = topology_free_port_observations() if snapshot.get("influxdb") is True else {}
+        topology_available = topology_is_available()
+        drift_now = topology_free_port_observations() if snapshot.get("influxdb") is True and topology_available else {}
         for key, observation in drift_now.items():
             item = state["topology_drift"].setdefault(key, {"open_event_id": None, "started_at": None})
             active = bool(observation.get("active"))
@@ -1792,11 +1884,7 @@ def main():
         # riclassificata come sensor), la chiusura non può dipendere da un
         # cambio fisico DOWN. L'evento precedente va risolto perché la sua
         # condizione autorevole non esiste più.
-        stale_drift_keys = [
-            key for key, item in state["topology_drift"].items()
-            if key not in drift_now and isinstance(item, dict)
-            and item.get("open_event_id")
-        ]
+        stale_drift_keys = stale_topology_drift_keys(state, drift_now, topology_available)
         current_topology = load_topology()
         current_nodes, _ = topology_runtime()
         for key in stale_drift_keys:
@@ -1875,75 +1963,8 @@ def main():
                         t_status, t_error, f_status, f_error,
                     )
 
-        # V2 - Device discovery centralizzata. Il collector produce il pending;
-        # Event Monitor apre/chiude l'evento e decide le notifiche.
-        pending = pending_devices()
-        auth = set(authorized_names())
-        ignored = ignored_discoveries()
-        current_discovery = set(pending) - auth - ignored
-        for mac in sorted(current_discovery):
-            dev = pending.get(mac, {})
-            item = state["discoveries"].setdefault(mac, {"open_event_id": None, "started_at": None, "notified": False})
-            if item.get("open_event_id"):
-                continue
-            ts = now().isoformat(timespec="seconds")
-            name = str(dev.get("hostname") or dev.get("name") or mac).strip() or mac
-            details = {
-                "ip": str(dev.get("ip") or "none"),
-                "hostname": str(dev.get("hostname") or ""),
-                "interface": dev.get("interface"),
-            }
-            eid = DB.record(
-                event_type="device.discovered",
-                severity="INFO",
-                source="event_monitor",
-                entity_type="device",
-                entity_id=mac,
-                entity_name=name,
-                previous_state=None,
-                new_state="PENDING",
-                lifecycle_status="open",
-                started_at=ts,
-                correlation_key=f"device_discovery:{mac}",
-                notification_policy="centralized",
-                channels_requested=["telegram", "fcm"],
-                details=details,
-            )
-            item["open_event_id"], item["started_at"] = eid, ts
-            if pending_recovery is None and not emergency_active():
-                keyboard = {
-                    "inline_keyboard": [
-                        [{"text": "REGISTRA DISPOSITIVO", "callback_data": f"register|{mac}"}],
-                        [{"text": "REGISTRA E ASSEGNA NOME", "callback_data": f"regname|{mac}"}],
-                        [{"text": "LASCIA SCONOSCIUTO", "callback_data": f"ignore|{mac}"}],
-                    ]
-                }
-                t_status, t_error, f_status, f_error = notify(
-                    "Network Sentinel — NUOVO DISPOSITIVO",
-                    f"Dispositivo: {name}\nIP: {details['ip']}\nMAC: {mac}",
-                    "devices",
-                    reply_markup=keyboard,
-                )
-                DB.update_notification_result(
-                    eid, ["telegram", "fcm"],
-                    t_status, t_error, f_status, f_error,
-                )
-                item["notified"] = True
-
-        for mac, item in list(state["discoveries"].items()):
-            if mac in current_discovery or not isinstance(item, dict):
-                continue
-            if item.get("open_event_id"):
-                ts = now().isoformat(timespec="seconds")
-                duration = None
-                if item.get("started_at"):
-                    try:
-                        duration = int((now() - datetime.fromisoformat(item["started_at"])).total_seconds())
-                    except Exception:
-                        pass
-                DB.resolve(item["open_event_id"], ts, duration)
-            item["open_event_id"], item["started_at"] = None, None
-            item["notified"] = False
+        # Discovery/onboarding remains independent of topology enrichment.
+        process_discovery_poll(state, pending_recovery)
 
         device_changes = []
         names = authorized_names()

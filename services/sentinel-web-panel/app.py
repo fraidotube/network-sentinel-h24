@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 SERVICE_NAME = "sentinel-web-panel"
-VERSION = "0.22.0-alpha1"
+VERSION = "0.23.0-alpha3"
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("WEB_DATA_DIR", "/data")).resolve()
 DB_PATH = DATA_DIR / "web_panel.db"
@@ -750,7 +750,7 @@ async def network_page(request: Request, rollback: str = "", assignment: str = "
     history = history_r.get("data") if history_r.get("available") and isinstance(history_r.get("data"), list) else []
     devices_raw = devices_r.get("data") if devices_r.get("available") and isinstance(devices_r.get("data"), list) else []
     devices = topology_device_views(devices_raw)
-    unassigned_devices = [item for item in devices if item["attachment_type"] == "none"]
+    unassigned_devices = [item for item in devices if item["attachment_type"] == "none" and not item.get("is_security_sensor_endpoint")]
     mode = visual_mode(summary, attention)
     nodes = topology.get("nodes", []) if isinstance(topology, dict) and isinstance(topology.get("nodes"), list) else []
     links = topology.get("links", []) if isinstance(topology, dict) and isinstance(topology.get("links"), list) else []
@@ -765,6 +765,13 @@ async def network_page(request: Request, rollback: str = "", assignment: str = "
         readiness=readiness, history=history, history_available=history_r.get("available", False),
         devices=devices, devices_available=devices_r.get("available", False),
         unassigned_devices=unassigned_devices,
+        topology_counts={
+            "infrastructure": len(nodes),
+            "clients": sum(1 for item in devices if not item.get("is_security_sensor_endpoint")),
+            "links": len(links) + len(port_assignments) + len(wireless) + len(passive),
+            "unassigned": len(unassigned_devices),
+            "sensors": sum(1 for item in devices if item.get("is_security_sensor_endpoint")),
+        },
         canvas_data=topology_canvas_payload(topology, devices, metrics),
         assignment_message={"saved": "Associazione manuale salvata.", "already_assigned": "Il dispositivo risulta già associato; nessun collegamento è stato sovrascritto.", "invalid": "Associazione non valida: controlla apparato e porta.", "failed": "L’API non ha confermato il salvataggio."}.get(assignment),
         assignment_ok=assignment == "saved",
@@ -821,24 +828,86 @@ async def network_topology_assign(
             occupied = bool(assignment.get("device_id") or assignment.get("downstream_node_id") or assignment.get("upstream_node_id"))
             if occupied or str(assignment.get("role") or "access") != "access":
                 valid = False
+    elif kind == "passive" and parent_port.strip():
+        try:
+            port = int(parent_port)
+        except (TypeError, ValueError):
+            valid = False
+        if port is None or node is None or port < 1 or port > int(node.get("physical_ports", 0) or 0):
+            valid = False
+        if valid:
+            conflict = next((item for item in topology.get("passive_assignments", []) if str(item.get("parent_node_id") or "") == node_id and int(item.get("parent_port", 0) or 0) == port and str(item.get("device_id") or "").upper() != device_mac.upper()), None)
+            if conflict:
+                valid = False
     if not valid:
         audit(request, "network_topology_assign", "rejected", username=session.get("username"), details="target_not_valid_or_available")
         return RedirectResponse("/network?assignment=invalid", status_code=status.HTTP_303_SEE_OTHER)
 
-    notification_r = await sentinel_get(f"/api/v1/devices/{device_mac}/notifications", authenticated=True)
-    current = notification_r.get("data") if isinstance(notification_r.get("data"), dict) else {}
     payload = {
-        "notifications_enabled": bool(current.get("enabled", True)),
-        "impact": str(current.get("impact", "none")),
         "attachment_type": kind,
         "parent_node_id": node_id,
         "parent_port": port,
         "assignment_source": "manual",
     }
-    result = await sentinel_controlled_put(f"/api/v1/devices/{device_mac}/monitoring-profile", payload)
+    result = await sentinel_controlled_put(f"/api/v1/devices/{device_mac}/topology-attachment", payload)
     verified = result.get("ok") is True and isinstance(result.get("data"), dict) and result["data"].get("status") == "updated"
+    readback = await sentinel_get(f"/api/v1/devices/{device_mac}", authenticated=True) if verified else {"available": False}
+    observed = readback.get("data") if readback.get("available") and isinstance(readback.get("data"), dict) else None
+    verified = bool(verified and observed and observed.get("attachment_type") == kind and str(observed.get("parent_node_id") or "") == node_id and observed.get("parent_port") == port)
     audit(request, "network_topology_assign", "success" if verified else "failed", username=session.get("username"), details=f"attachment={kind};verified={verified}")
     return RedirectResponse("/network?assignment=" + ("saved" if verified else "failed"), status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.get("/network/nodes/{node_id}/configure", response_class=HTMLResponse)
+async def network_node_config_page(request: Request, node_id: str, result: str = ""):
+    session = require_page_session(request)
+    if isinstance(session, RedirectResponse):
+        return session
+    topology_r, summary_r, attention_r = await _gather(
+        ("/api/v1/network-topology", True), ("/api/v1/summary", True),
+        ("/api/v1/event-log/attention-summary?reader_id=owner", True),
+    )
+    topology = topology_r.get("data") if topology_r.get("available") and isinstance(topology_r.get("data"), dict) else {}
+    node = next((item for item in topology.get("nodes", []) if str(item.get("id")) == node_id), None)
+    summary = summary_r.get("data") if isinstance(summary_r.get("data"), dict) else None
+    attention = attention_r.get("data") if isinstance(attention_r.get("data"), dict) else None
+    messages = {"saved": "Configurazione apparato salvata e riletta dall'API.", "failed": "Modifica non confermata dall'API.", "invalid": "Configurazione non valida o incompatibile con gli attachment presenti.", "confirmation_required": "Conferma richiesta."}
+    ctx = base_context(session, "network", visual_mode(summary, attention), unread_total(attention))
+    ctx.update(node=node, topology_available=topology_r.get("available", False), result_message=messages.get(result), result_ok=result == "saved")
+    return render("topology_node_config.html", **ctx)
+
+
+@app.post("/network/nodes/{node_id}/configure")
+async def network_node_config_save(
+    request: Request, node_id: str, csrf_token: str = Form(...),
+    confirm_change: str = Form(default=""), name: str = Form(default=""),
+    model: str = Form(default=""), vendor: str = Form(default=""),
+    location: str = Form(default=""), physical_ports: int = Form(default=0),
+):
+    session = require_controlled_write(request, csrf_token)
+    if isinstance(session, HTMLResponse):
+        return session
+    if confirm_change != "on":
+        return RedirectResponse(f"/network/nodes/{node_id}/configure?result=confirmation_required", status_code=status.HTTP_303_SEE_OTHER)
+    topology_r = await sentinel_get("/api/v1/network-topology", authenticated=True)
+    topology = topology_r.get("data") if topology_r.get("available") and isinstance(topology_r.get("data"), dict) else {}
+    node = next((item for item in topology.get("nodes", []) if str(item.get("id")) == node_id), None)
+    if not isinstance(node, dict):
+        return RedirectResponse(f"/network/nodes/{node_id}/configure?result=failed", status_code=status.HTTP_303_SEE_OTHER)
+    payload: dict[str, Any] = {"name": name.strip(), "model": model.strip(), "vendor": vendor.strip(), "location": location.strip()}
+    if str(node.get("type")) == "unmanaged_switch":
+        form_data = await request.form()
+        labels = {str(number): str(form_data.get(f"physical_port_label_{number}") or "").strip() for number in range(1, max(0, min(physical_ports, 256)) + 1)}
+        payload.update({"physical_ports": physical_ports, "physical_port_labels": {key: value for key, value in labels.items() if value}})
+    result = await sentinel_controlled_patch(f"/api/v1/network-topology/nodes/{node_id}", payload)
+    verified = result.get("ok") is True and isinstance(result.get("data"), dict) and result["data"].get("name") == payload["name"]
+    if verified:
+        reread = await sentinel_get("/api/v1/network-topology", authenticated=True)
+        saved = reread.get("data") if reread.get("available") and isinstance(reread.get("data"), dict) else {}
+        persisted = next((item for item in saved.get("nodes", []) if str(item.get("id")) == node_id), {})
+        verified = persisted.get("name") == payload["name"] and ("physical_ports" not in payload or persisted.get("physical_ports") == payload["physical_ports"])
+    audit(request, "network_node_config_change", "success" if verified else "failed", username=session.get("username"), details=f"node={node_id};verified={verified}")
+    return RedirectResponse(f"/network/nodes/{node_id}/configure?result={'saved' if verified else 'invalid' if result.get('http_status') == 400 else 'failed'}", status_code=status.HTTP_303_SEE_OTHER)
 
 
 def topology_device_views(devices_raw: Any) -> list[dict[str, Any]]:
@@ -865,6 +934,9 @@ def topology_device_views(devices_raw: Any) -> list[dict[str, Any]]:
             "parent_node_id": str(item.get("parent_node_id") or ""),
             "parent_node_name": str(item.get("parent_node_name") or ""),
             "parent_port": item.get("parent_port"),
+            "category": str(item.get("category") or "other"),
+            "type": {"camera": "camera", "network": "device", "server": "nas", "computer": "pc", "mobile": "smartphone", "multimedia": "device", "iot": "device", "other": "device"}.get(str(item.get("category") or "other"), "device"),
+            "is_security_sensor_endpoint": item.get("is_security_sensor_endpoint") is True,
             "assignment_source": source if source in valid_sources else "unknown",
         })
     return views
@@ -872,9 +944,9 @@ def topology_device_views(devices_raw: Any) -> list[dict[str, Any]]:
 
 def topology_canvas_payload(topology: Any, devices: list[dict[str, Any]], metrics: Any) -> dict[str, Any]:
     raw = topology if isinstance(topology, dict) else {}
-    node_fields = ("id", "name", "type", "model", "location", "enabled", "monitor", "monitoring_mode", "snmp_status", "ports", "binding_source")
+    node_fields = ("id", "name", "type", "model", "location", "enabled", "monitor", "monitoring_mode", "snmp_status", "ports", "physical_ports", "physical_port_labels", "binding_source")
     link_fields = ("id", "from_node", "from_port", "to_node", "to_port", "enabled")
-    port_fields = ("node_id", "port", "label", "role", "device_id", "downstream_node_id", "upstream_node_id", "assignment_source")
+    port_fields = ("node_id", "port", "label", "role", "device_id", "downstream_node_id", "upstream_node_id", "assignment_source", "sensor_target_device_id", "sensor_host_node_id")
     assignment_fields = ("device_id", "parent_node_id", "assignment_source")
     clean_nodes = []
     infrastructure_states = {
@@ -893,7 +965,7 @@ def topology_canvas_payload(topology: Any, devices: list[dict[str, Any]], metric
         "links": [{key: item.get(key) for key in link_fields if key in item} for item in raw.get("links", []) if isinstance(item, dict)],
         "port_assignments": [{key: item.get(key) for key in port_fields if key in item} for item in raw.get("port_assignments", []) if isinstance(item, dict)],
         "wireless_assignments": [{key: item.get(key) for key in assignment_fields if key in item} for item in raw.get("wireless_assignments", []) if isinstance(item, dict)],
-        "passive_assignments": [{key: item.get(key) for key in assignment_fields if key in item} for item in raw.get("passive_assignments", []) if isinstance(item, dict)],
+        "passive_assignments": [{key: item.get(key) for key in (*assignment_fields, "parent_port") if key in item} for item in raw.get("passive_assignments", []) if isinstance(item, dict)],
     }
     raw_ports = metrics.get("ports", []) if isinstance(metrics, dict) else []
     clean_ports = []
@@ -937,7 +1009,8 @@ async def network_port_config_page(request: Request, node_id: str, port_number: 
     }
     ctx = base_context(session, "network", mode, unread_total(attention))
     nodes = topology.get("nodes", []) if isinstance(topology, dict) and isinstance(topology.get("nodes"), list) else []
-    ctx.update(node=node, node_id=node_id, assignment=assignment or {}, port_number=port_number, topology_available=topology_r.get("available", False), devices=devices, nodes=nodes, result_message=messages.get(result), result_ok=result == "saved")
+    sentinel_host_id = next((str(item.get("id")) for item in nodes if str(item.get("type")) == "sentinel_host"), "")
+    ctx.update(node=node, node_id=node_id, assignment=assignment or {}, port_number=port_number, topology_available=topology_r.get("available", False), devices=devices, nodes=nodes, sentinel_host_id=sentinel_host_id, result_message=messages.get(result), result_ok=result == "saved")
     return render("port_config.html", **ctx)
 
 
@@ -959,6 +1032,8 @@ async def network_port_config_save(
     expected_up: str = Form(default=""),
     relation_type: str = Form(default="preserve"),
     relation_value: str = Form(default=""),
+    sensor_target_device_id: str = Form(default=""),
+    sensor_host_node_id: str = Form(default=""),
     passive_device_ids: list[str] = Form(default=[]),
 ):
     session = require_controlled_write(request, csrf_token)
@@ -986,6 +1061,8 @@ async def network_port_config_save(
         "expected_up": expected_up == "on",
         "downstream_node_id": current.get("downstream_node_id"),
         "upstream_node_id": current.get("upstream_node_id"),
+        "sensor_target_device_id": sensor_target_device_id.strip() or None if role == "sensor" else None,
+        "sensor_host_node_id": sensor_host_node_id.strip() or None if role == "sensor" and sensor_target_device_id.strip() else None,
     }
     relation_type = relation_type.strip().lower()
     relation_value = relation_value.strip()
@@ -1002,6 +1079,8 @@ async def network_port_config_save(
             "downstream_node_id": None,
             "upstream_node_id": None,
             "passive_device_ids": [],
+            "sensor_target_device_id": sensor_target_device_id.strip() or None,
+            "sensor_host_node_id": sensor_host_node_id.strip() or None if sensor_target_device_id.strip() else None,
         })
         relation_type = "none"
     if relation_type == "none":
@@ -1025,7 +1104,12 @@ async def network_port_config_save(
         payload["upstream_node_id"] = relation_value or None
         payload["passive_device_ids"] = []
     result = await sentinel_controlled_patch(f"/api/v1/network-topology/nodes/{node_id}/ports/{port_number}", payload)
-    verified = result.get("ok") is True and isinstance(result.get("data"), dict)
+    verified = result.get("ok") is True and isinstance(result.get("data"), dict) and result["data"].get("role") == payload["role"] and result["data"].get("sensor_target_device_id") == payload.get("sensor_target_device_id")
+    if verified:
+        reread = await sentinel_get("/api/v1/network-topology", authenticated=True)
+        saved = reread.get("data") if reread.get("available") and isinstance(reread.get("data"), dict) else {}
+        persisted = next((item for item in saved.get("port_assignments", []) if str(item.get("node_id")) == node_id and int(item.get("port", 0) or 0) == port_number), {})
+        verified = persisted.get("role") == payload["role"] and persisted.get("sensor_target_device_id") == payload.get("sensor_target_device_id")
     audit(request, "network_port_change", "success" if verified else "failed", username=session.get("username"), details=f"node={node_id};port={port_number};verified={verified}")
     return RedirectResponse(f"/network/ports/{node_id}/{port_number}/configure?result={'saved' if verified else 'failed'}", status_code=status.HTTP_303_SEE_OTHER)
 
@@ -1748,18 +1832,26 @@ async def device_topology(request: Request, mac: str, csrf_token: str = Form(...
         port = int(parent_port) if parent_port.strip() else None
     except ValueError:
         port = None
-    current = await sentinel_get(f"/api/v1/devices/{mac}/notifications", authenticated=True)
-    current_data = current.get("data") if isinstance(current.get("data"), dict) else {}
     payload = {
-        "notifications_enabled": bool(current_data.get("enabled", True)),
-        "impact": str(current_data.get("impact", "none")),
         "attachment_type": attachment_type.strip() or "none",
         "parent_node_id": parent_node_id.strip() or None,
         "parent_port": port,
+        "assignment_source": "manual",
     }
-    result = await sentinel_controlled_put(f"/api/v1/devices/{mac}/monitoring-profile", payload)
+    result = await sentinel_controlled_put(f"/api/v1/devices/{mac}/topology-attachment", payload)
     data = result.get("data") if isinstance(result.get("data"), dict) else {}
     verified = result.get("ok") is True and data.get("status") == "updated"
+    readback = await sentinel_get(f"/api/v1/devices/{mac}", authenticated=True) if verified else {"available": False}
+    observed = readback.get("data") if readback.get("available") and isinstance(readback.get("data"), dict) else None
+    expected_kind = attachment_type.strip() or "none"
+    expected_node = parent_node_id.strip() or None
+    verified = bool(
+        verified
+        and observed
+        and observed.get("attachment_type") == expected_kind
+        and str(observed.get("parent_node_id") or "") == str(expected_node or "")
+        and observed.get("parent_port") == port
+    )
     audit(request, "device_topology", "success" if verified else "failed", username=session.get("username"), details=f"mac={mac};attachment={attachment_type};verified={verified}")
     return RedirectResponse(f"/devices/{mac}?result=" + ("topology_ok" if verified else "write_failed"), status_code=status.HTTP_303_SEE_OTHER)
 

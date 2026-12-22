@@ -1,0 +1,11 @@
+{% include "_shell_top.html" %}
+<section class="section-head"><div><p class="eyebrow">CONFIGURAZIONE TOPOLOGICA</p><h2>{{ node.name if node else "Apparato" }}</h2><p class="muted">Le porte unmanaged sono dichiarazioni fisiche manuali: non creano telemetria SNMP o stato link.</p></div><a class="button-link" href="/network">Rete</a></section>
+{% if result_message %}<div class="alert {{ 'alert-success' if result_ok else 'alert-warning' }}" role="status">{{ result_message }}</div>{% endif %}
+{% if not topology_available or not node %}<div class="alert alert-warning">Apparato non disponibile.</div>{% else %}
+<form method="post" class="control-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="grid grid-2"><label class="field-label">Nome<input class="text-input" name="name" value="{{ node.name or '' }}" maxlength="120" required></label><label class="field-label">Modello<input class="text-input" name="model" value="{{ node.model or '' }}" maxlength="120"></label><label class="field-label">Produttore<input class="text-input" name="vendor" value="{{ node.vendor or '' }}" maxlength="120"></label><label class="field-label">Posizione<input class="text-input" name="location" value="{{ node.location or '' }}" maxlength="160"></label></div>
+  {% if node.type == 'unmanaged_switch' %}<section class="card"><p class="card-label">PORTE FISICHE DICHIARATE</p><label class="field-label">Numero porte<input class="text-input" type="number" min="0" max="256" name="physical_ports" value="{{ node.physical_ports or 0 }}"></label><div class="grid grid-2">{% for number in range(1, (node.physical_ports or 0) + 1) %}<label class="field-label">Etichetta porta {{ number }}<input class="text-input" name="physical_port_label_{{ number }}" value="{{ (node.physical_port_labels or {}).get(number|string, '') }}" maxlength="120"></label>{% endfor %}</div><p class="muted">Ridurre il numero porte è rifiutato se una porta dichiarata risulta assegnata. I collegamenti esistenti senza numero restano invariati.</p></section>{% endif %}
+  <label class="confirm-row"><input type="checkbox" name="confirm_change" required> Confermo la modifica dichiarativa dell'apparato.</label><button class="primary" type="submit">Salva configurazione</button>
+</form>
+{% endif %}
+{% include "_shell_bottom.html" %}

@@ -1,4 +1,5 @@
 import json
+import copy
 import os
 import subprocess
 import csv
@@ -352,6 +353,7 @@ def _kuma_active_monitors() -> list[dict[str, Any]]:
 
 @app.get("/api/v1/system-status", dependencies=[Depends(require_api_key)])
 def system_status() -> dict[str, Any]:
+    topology_available = read_topology_for_enrichment() is not None
     monitoring = _monitoring_file_snapshot()
     services = monitoring.get("services", {}) if isinstance(monitoring, dict) else {}
     if not isinstance(services, dict):
@@ -441,6 +443,7 @@ def system_status() -> dict[str, Any]:
         else "Controlli applicativi da verificare"
     )
     return {
+        "topology_available": topology_available,
         "updated_at": updated_at,
         "internet": internet,
         "dns": dns,
@@ -567,7 +570,10 @@ def _healthchecks_watchdog_status() -> dict[str, Any]:
 @app.get("/api/v1/sentinel-host-status", dependencies=[Depends(require_api_key)])
 def sentinel_host_status() -> dict[str, Any]:
     """Vista interna dell'host Sentinel senza autocertificarne la disponibilita' esterna."""
-    topology = network_topology()
+    topology = read_topology_for_enrichment()
+    topology_available = topology is not None
+    if topology is None:
+        topology = {"nodes": [], "links": [], "port_assignments": []}
     nodes = topology.get("nodes", []) if isinstance(topology, dict) else []
     links = topology.get("links", []) if isinstance(topology, dict) else []
     assignments = topology.get("port_assignments", []) if isinstance(topology, dict) else []
@@ -714,6 +720,12 @@ class DeviceMonitoringProfileRequest(BaseModel):
     parent_port: int | None = None
     assignment_source: str = "manual"
 
+class DeviceTopologyAttachmentRequest(BaseModel):
+    attachment_type: str = "none"
+    parent_node_id: str | None = None
+    parent_port: int | None = None
+    assignment_source: str = "manual"
+
 class FcmTokenRequest(BaseModel):
     token: str
     platform: str = "android"
@@ -750,7 +762,19 @@ class TopologyNode(BaseModel):
     snmp_status: str = "not_verified"
     capabilities: list[str] = []
     ports: int = 0
+    # Physical ports on an unmanaged switch are declarative only. They are
+    # intentionally separate from `ports`, which is the managed/SNMP count.
+    physical_ports: int = 0
+    physical_port_labels: dict[str, str] = Field(default_factory=dict)
     notes: str = ""
+
+class TopologyNodeConfigurationRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    model: str | None = Field(default=None, max_length=120)
+    vendor: str | None = Field(default=None, max_length=120)
+    location: str | None = Field(default=None, max_length=160)
+    physical_ports: int | None = Field(default=None, ge=0, le=256)
+    physical_port_labels: dict[str, str] | None = None
 
 class TopologyLink(BaseModel):
     id: str
@@ -776,6 +800,9 @@ class TopologyPortAssignment(BaseModel):
     expected_up: bool = False
     downstream_node_id: str | None = None
     upstream_node_id: str | None = None
+    # A SPAN destination is an observation interface, not a device binding.
+    sensor_target_device_id: str | None = None
+    sensor_host_node_id: str | None = None
 
 class PortConfigurationRequest(BaseModel):
     label: str = ""
@@ -792,6 +819,8 @@ class PortConfigurationRequest(BaseModel):
     expected_up: bool = False
     downstream_node_id: str | None = None
     upstream_node_id: str | None = None
+    sensor_target_device_id: str | None = None
+    sensor_host_node_id: str | None = None
 
 class TopologyWirelessAssignment(BaseModel):
     device_id: str
@@ -801,6 +830,7 @@ class TopologyWirelessAssignment(BaseModel):
 class TopologyPassiveAssignment(BaseModel):
     device_id: str
     parent_node_id: str
+    parent_port: int | None = None
     assignment_source: str = "unknown"
 
 class TopologyRequest(BaseModel):
@@ -1154,6 +1184,28 @@ def network_topology() -> dict[str, Any]:
 
     return current
 
+
+def read_topology_for_enrichment() -> dict[str, Any] | None:
+    """Read topology without initializing, normalizing or writing it.
+
+    Core inventory and readiness may enrich responses from topology, but a
+    missing, malformed or unreadable file must not block or mutate discovery,
+    onboarding, monitoring or persisted topology state.
+    """
+    try:
+        value = json.loads(FILES["network_topology"].read_text(encoding="utf-8"))
+        if isinstance(value, dict) and isinstance(value.get("nodes"), list):
+            return value
+    except Exception:
+        pass
+    return None
+
+def require_readable_topology() -> dict[str, Any]:
+    topology = read_topology_for_enrichment()
+    if topology is None:
+        raise HTTPException(status_code=503, detail="Topologia non disponibile; nessuna modifica applicata")
+    return topology
+
 def validate_topology(data: dict[str, Any]) -> None:
     nodes = data.get("nodes", [])
     links = data.get("links", [])
@@ -1173,32 +1225,45 @@ def validate_topology(data: dict[str, Any]) -> None:
             raise HTTPException(status_code=400, detail='Tipo apparato non valido')
         if node_type == 'unmanaged_switch':
             if bool(node.get('monitor', False)):
-                raise HTTPException(status_code=400, detail='Uno switch unmanaged non può avere monitoraggio proprio')
+                raise HTTPException(status_code=400, detail='Uno switch unmanaged non puÃ² avere monitoraggio proprio')
             if str(node.get('monitoring_mode', 'disabled')) != 'disabled':
                 raise HTTPException(status_code=400, detail='Uno switch unmanaged deve avere monitoraggio disabilitato')
             if int(node.get('ports', 0) or 0) != 0:
                 raise HTTPException(status_code=400, detail='Le porte di uno switch unmanaged non sono modellate come porte monitorabili')
+            physical_ports = int(node.get('physical_ports', 0) or 0)
+            labels = node.get('physical_port_labels', {})
+            if physical_ports < 0 or physical_ports > 256 or not isinstance(labels, dict):
+                raise HTTPException(status_code=400, detail='Configurazione porte fisiche unmanaged non valida')
+            for raw_port, label in labels.items():
+                try:
+                    label_port = int(raw_port)
+                except (TypeError, ValueError):
+                    raise HTTPException(status_code=400, detail='Etichetta porta unmanaged con numero non valido')
+                if label_port < 1 or label_port > physical_ports or not isinstance(label, str) or len(label) > 120:
+                    raise HTTPException(status_code=400, detail='Etichetta fuori dal numero porte unmanaged dichiarato')
+        elif int(node.get('physical_ports', 0) or 0) != 0 or node.get('physical_port_labels'):
+            raise HTTPException(status_code=400, detail='Le porte fisiche unmanaged si dichiarano solo su uno switch unmanaged')
         if node_type == 'sentinel_host':
             if bool(node.get('monitor', False)):
-                raise HTTPException(status_code=400, detail='L’Host Sentinel non può monitorare sé stesso come nodo ordinario')
+                raise HTTPException(status_code=400, detail='Lâ€™Host Sentinel non puÃ² monitorare sÃ© stesso come nodo ordinario')
             if str(node.get('monitoring_mode', 'disabled')) != 'disabled':
-                raise HTTPException(status_code=400, detail='L’Host Sentinel deve avere monitoraggio nodo disabilitato')
+                raise HTTPException(status_code=400, detail='Lâ€™Host Sentinel deve avere monitoraggio nodo disabilitato')
             if int(node.get('ports', 0) or 0) != 0:
-                raise HTTPException(status_code=400, detail='Le porte fisiche dell’Host Sentinel non sono modellate come porte SNMP')
+                raise HTTPException(status_code=400, detail='Le porte fisiche dellâ€™Host Sentinel non sono modellate come porte SNMP')
             host_mac = normalize_mac(node.get('device_id'))
             if not host_mac:
-                raise HTTPException(status_code=400, detail='L’Host Sentinel deve essere associato a un dispositivo registrato')
+                raise HTTPException(status_code=400, detail='Lâ€™Host Sentinel deve essere associato a un dispositivo registrato')
             if host_mac not in authorized_hosts():
                 raise HTTPException(status_code=400, detail='Il dispositivo scelto come Host Sentinel deve essere registrato')
 
     sentinel_hosts = [node for node in nodes if str(node.get('type')) == 'sentinel_host']
     if len(sentinel_hosts) > 1:
-        raise HTTPException(status_code=400, detail='Può esistere un solo Host Sentinel')
+        raise HTTPException(status_code=400, detail='PuÃ² esistere un solo Host Sentinel')
     sentinel_host_id = str(sentinel_hosts[0].get('id')) if sentinel_hosts else None
     sentinel_host_mac = normalize_mac(sentinel_hosts[0].get('device_id')) if sentinel_hosts else None
 
     # Binding canonico 1:1 tra nodi infrastrutturali e dispositivi registrati.
-    # Non è una seconda dipendenza: il device rappresenta lo stesso oggetto fisico del nodo.
+    # Non Ã¨ una seconda dipendenza: il device rappresenta lo stesso oggetto fisico del nodo.
     infrastructure_device_seen: set[str] = set()
     for node in nodes:
         node_type = str(node.get('type') or '')
@@ -1212,7 +1277,7 @@ def validate_topology(data: dict[str, Any]) -> None:
         if node_device not in authorized_hosts():
             raise HTTPException(status_code=400, detail='Il dispositivo associato al nodo infrastrutturale deve essere registrato')
         if node_device in infrastructure_device_seen:
-            raise HTTPException(status_code=400, detail='Lo stesso dispositivo non può rappresentare più nodi infrastrutturali')
+            raise HTTPException(status_code=400, detail='Lo stesso dispositivo non puÃ² rappresentare piÃ¹ nodi infrastrutturali')
         infrastructure_device_seen.add(node_device)
 
     parents: dict[str, str] = {}
@@ -1233,14 +1298,14 @@ def validate_topology(data: dict[str, Any]) -> None:
         if target in parents:
             raise HTTPException(
                 status_code=400,
-                detail="Un apparato può avere un solo collegamento a monte",
+                detail="Un apparato puÃ² avere un solo collegamento a monte",
             )
         parents[target] = source
 
         source_type = str(node_map[source].get('type') or '')
         target_type = str(node_map[target].get('type') or '')
         if target_type == 'sentinel_host':
-            raise HTTPException(status_code=400, detail='L’Host Sentinel è la radice e non può avere un apparato a monte')
+            raise HTTPException(status_code=400, detail='Lâ€™Host Sentinel Ã¨ la radice e non puÃ² avere un apparato a monte')
 
         from_port = link.get('from_port')
         to_port = link.get('to_port')
@@ -1262,7 +1327,7 @@ def validate_topology(data: dict[str, Any]) -> None:
                     raise HTTPException(status_code=400, detail='Porta a monte fuori intervallo')
                 key = (source, from_port)
                 if key in used_parent_ports:
-                    raise HTTPException(status_code=400, detail='La stessa porta a monte collega più apparati')
+                    raise HTTPException(status_code=400, detail='La stessa porta a monte collega piÃ¹ apparati')
                 used_parent_ports.add(key)
                 structural_links[target] = key
             if to_port is not None:
@@ -1272,7 +1337,7 @@ def validate_topology(data: dict[str, Any]) -> None:
                     raise HTTPException(status_code=400, detail='Porta a valle fuori intervallo')
 
     if sentinel_host_id and sentinel_host_id in parents:
-        raise HTTPException(status_code=400, detail='L’Host Sentinel non può avere un collegamento a monte')
+        raise HTTPException(status_code=400, detail='Lâ€™Host Sentinel non puÃ² avere un collegamento a monte')
 
     for node_id in node_ids:
         visited: set[str] = set()
@@ -1298,6 +1363,7 @@ def validate_topology(data: dict[str, Any]) -> None:
         "downlink",
         "sensor",
     }
+    sensor_targets: set[str] = set()
     for assignment in data.get("port_assignments", []):
         node_id = str(assignment.get("node_id", ""))
         port = int(assignment.get("port", 0) or 0)
@@ -1323,6 +1389,21 @@ def validate_topology(data: dict[str, Any]) -> None:
                 status_code=400,
                 detail="Ruolo porta non valido",
             )
+        role = normalize_port_role(assignment.get("role"))
+        sensor_target = normalize_mac(assignment.get("sensor_target_device_id"))
+        sensor_host = str(assignment.get("sensor_host_node_id") or "").strip()
+        if bool(sensor_target) != bool(sensor_host):
+            raise HTTPException(status_code=400, detail="Il collegamento SPAN richiede sia l'interfaccia sensore sia l'Host Sentinel")
+        if sensor_target or sensor_host:
+            if role != "sensor":
+                raise HTTPException(status_code=400, detail="La destinazione SPAN Ã¨ ammessa solo su una porta sensor")
+            if sensor_target not in authorized_hosts():
+                raise HTTPException(status_code=400, detail="L'interfaccia Security Sensor deve essere un dispositivo registrato")
+            if sensor_host not in node_ids or str(node_map[sensor_host].get("type")) != "sentinel_host":
+                raise HTTPException(status_code=400, detail="La destinazione SPAN deve appartenere all'Host Sentinel")
+            if sensor_target in sensor_targets:
+                raise HTTPException(status_code=409, detail="L'interfaccia Security Sensor Ã¨ giÃ  collegata a un'altra porta SPAN")
+            sensor_targets.add(sensor_target)
         if int(assignment.get("error_threshold", 1) or 1) < 1:
             raise HTTPException(
                 status_code=400,
@@ -1344,27 +1425,31 @@ def validate_topology(data: dict[str, Any]) -> None:
         downstream = str(assignment.get('downstream_node_id') or '').strip()
         upstream = str(assignment.get('upstream_node_id') or '').strip()
         device_id = normalize_mac(assignment.get('device_id'))
+        if normalize_port_role(assignment.get("role")) == "sensor" and any((device_id, downstream, upstream)):
+            raise HTTPException(status_code=400, detail="Una porta sensor non puÃ² avere associazioni LAN o strutturali ordinarie")
+        if normalize_port_role(assignment.get("role")) == "sensor" and (assignment.get("alert_errors") or assignment.get("alert_discards")):
+            raise HTTPException(status_code=400, detail="Una porta sensor non ammette alert ordinari sui contatori")
         if sum(bool(value) for value in (downstream, upstream, device_id)) > 1:
-            raise HTTPException(status_code=400, detail='Una porta può avere una sola relazione strutturale')
+            raise HTTPException(status_code=400, detail='Una porta puÃ² avere una sola relazione strutturale')
         if upstream:
             if not sentinel_host_id or upstream != sentinel_host_id:
-                raise HTTPException(status_code=400, detail='La porta upstream può riferirsi solo all’Host Sentinel')
+                raise HTTPException(status_code=400, detail='La porta upstream puÃ² riferirsi solo allâ€™Host Sentinel')
             if str(assignment.get('role', 'access')) != 'uplink':
                 raise HTTPException(status_code=400, detail='La porta principale Sentinel deve avere ruolo uplink')
         if device_id:
             if device_id in direct_device_seen:
-                raise HTTPException(status_code=400, detail='Dispositivo diretto assegnato a più porte')
+                raise HTTPException(status_code=400, detail='Dispositivo diretto assegnato a piÃ¹ porte')
             direct_device_seen.add(device_id)
         if downstream:
             if downstream not in node_ids:
                 raise HTTPException(status_code=400, detail='Apparato a valle inesistente')
             if downstream == node_id:
-                raise HTTPException(status_code=400, detail='Una porta non può puntare al proprio apparato')
+                raise HTTPException(status_code=400, detail='Una porta non puÃ² puntare al proprio apparato')
             if downstream in downstream_seen:
-                raise HTTPException(status_code=400, detail='Apparato a valle assegnato a più porte')
+                raise HTTPException(status_code=400, detail='Apparato a valle assegnato a piÃ¹ porte')
             downstream_seen.add(downstream)
             if device_id:
-                raise HTTPException(status_code=400, detail='Una porta strutturale non può avere anche un dispositivo diretto')
+                raise HTTPException(status_code=400, detail='Una porta strutturale non puÃ² avere anche un dispositivo diretto')
             expected = structural_links.get(downstream)
             if expected != (node_id, port):
                 raise HTTPException(status_code=400, detail='Dipendenza porta/apparato non coerente con il collegamento topologico')
@@ -1383,7 +1468,7 @@ def validate_topology(data: dict[str, Any]) -> None:
             and str(link.get('from_node') or '') == sentinel_host_id
         ]
         if len(root_links) > 1:
-            raise HTTPException(status_code=400, detail='L’Host Sentinel può avere un solo primo apparato managed')
+            raise HTTPException(status_code=400, detail='Lâ€™Host Sentinel puÃ² avere un solo primo apparato managed')
         if root_links:
             root_link = root_links[0]
             child_id = str(root_link.get('to_node') or '')
@@ -1397,11 +1482,11 @@ def validate_topology(data: dict[str, Any]) -> None:
     seen_wireless_devices: set[str] = set()
     if sentinel_host_mac:
         if sentinel_host_mac in direct_device_seen or sentinel_host_mac in infrastructure_device_seen:
-            raise HTTPException(status_code=400, detail='L’Host Sentinel non può avere una seconda dipendenza topologica')
+            raise HTTPException(status_code=400, detail='Lâ€™Host Sentinel non puÃ² avere una seconda dipendenza topologica')
         direct_device_seen.add(sentinel_host_mac)
     for node_device in infrastructure_device_seen:
         if node_device in direct_device_seen:
-            raise HTTPException(status_code=400, detail='Un dispositivo che rappresenta un nodo infrastrutturale non può essere anche collegato direttamente a una porta')
+            raise HTTPException(status_code=400, detail='Un dispositivo che rappresenta un nodo infrastrutturale non puÃ² essere anche collegato direttamente a una porta')
         direct_device_seen.add(node_device)
 
     for assignment in data.get("wireless_assignments", []):
@@ -1412,12 +1497,13 @@ def validate_topology(data: dict[str, Any]) -> None:
         if device_id in seen_wireless_devices:
             raise HTTPException(status_code=400, detail="Dispositivo Wi-Fi duplicato")
         if device_id in direct_device_seen:
-            raise HTTPException(status_code=400, detail="Un dispositivo non può essere contemporaneamente cablato diretto e Wi-Fi")
+            raise HTTPException(status_code=400, detail="Un dispositivo non puÃ² essere contemporaneamente cablato diretto e Wi-Fi")
         seen_wireless_devices.add(device_id)
         if parent_node_id not in node_ids:
             raise HTTPException(status_code=400, detail="Nodo Wi-Fi padre inesistente")
 
     seen_passive_devices: set[str] = set()
+    seen_passive_ports: set[tuple[str, int]] = set()
     direct_devices = direct_device_seen
     for assignment in data.get("passive_assignments", []):
         device_id = normalize_mac(assignment.get("device_id"))
@@ -1427,11 +1513,30 @@ def validate_topology(data: dict[str, Any]) -> None:
         if device_id in seen_passive_devices:
             raise HTTPException(status_code=400, detail="Dispositivo duplicato sul segmento passivo")
         if device_id in seen_wireless_devices or device_id in direct_devices:
-            raise HTTPException(status_code=400, detail="Un dispositivo non può avere più dipendenze topologiche")
+            raise HTTPException(status_code=400, detail="Un dispositivo non puÃ² avere piÃ¹ dipendenze topologiche")
         seen_passive_devices.add(device_id)
         parent = node_map.get(parent_node_id)
         if parent is None or str(parent.get("type")) != "unmanaged_switch":
             raise HTTPException(status_code=400, detail="Il segmento passivo deve essere uno switch unmanaged")
+        raw_port = assignment.get("parent_port")
+        if raw_port not in (None, ""):
+            try:
+                parent_port = int(raw_port)
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="Porta unmanaged non valida")
+            physical_ports = int(parent.get("physical_ports", 0) or 0)
+            if parent_port < 1 or parent_port > physical_ports:
+                raise HTTPException(status_code=400, detail="Porta fisica unmanaged fuori dall'intervallo dichiarato")
+            key = (parent_node_id, parent_port)
+            if key in seen_passive_ports:
+                raise HTTPException(status_code=409, detail="Porta fisica unmanaged giÃ  assegnata")
+            seen_passive_ports.add(key)
+
+    conflicting_sensor_target = sensor_targets.intersection(
+        direct_device_seen | infrastructure_device_seen | seen_wireless_devices | seen_passive_devices
+    )
+    if conflicting_sensor_target:
+        raise HTTPException(status_code=409, detail="Un'interfaccia Security Sensor non puÃ² essere anche un attachment o una dipendenza LAN/Wi-Fi")
 
     for node in nodes:
         ports = int(node.get("ports", 0) or 0)
@@ -1445,7 +1550,7 @@ def validate_topology(data: dict[str, Any]) -> None:
         if mode not in {"disabled", "ping", "snmp"}:
             raise HTTPException(
                 status_code=400,
-                detail="Modalità di monitoraggio non valida",
+                detail="ModalitÃ  di monitoraggio non valida",
             )
 
         profile = str(
@@ -1806,7 +1911,8 @@ def save_state_notification_preference(mac: str, enabled: bool, impact: str | No
 
 def device_attachment(mac: str, topology: dict[str, Any] | None = None) -> dict[str, Any]:
     wanted = normalize_mac(mac)
-    topology = topology or network_topology()
+    if topology is None:
+        topology = read_topology_for_enrichment() or {"nodes": [], "links": [], "port_assignments": [], "wireless_assignments": [], "passive_assignments": []}
     host_node = next(
         (
             node for node in topology.get("nodes", [])
@@ -1870,17 +1976,26 @@ def device_attachment(mac: str, topology: dict[str, Any] | None = None) -> dict[
                 "attachment_type": "passive",
                 "parent_node_id": node_id,
                 "parent_node_name": str(nodes.get(node_id, {}).get("name") or node_id),
-                "parent_port": None,
+                "parent_port": int(assignment.get("parent_port")) if assignment.get("parent_port") not in (None, "") else None,
                 "assignment_source": normalize_assignment_source(assignment.get("assignment_source")),
             }
     return {"attachment_type": "none", "parent_node_id": None, "parent_node_name": None, "parent_port": None, "assignment_source": "unknown"}
 
 def apply_device_attachment(topology: dict[str, Any], mac: str, attachment_type: str, parent_node_id: str | None, parent_port: int | None, assignment_source: str = "manual") -> dict[str, Any]:
+    # Validate/apply on a private candidate. A rejected association must never
+    # clear a previously valid binding in the caller's in-memory topology.
+    topology = copy.deepcopy(topology)
     wanted = normalize_mac(mac)
     kind = str(attachment_type or "none").strip().lower()
     source = normalize_assignment_source(assignment_source)
     if kind not in {"none", "wired", "wifi", "passive", "infrastructure"}:
         raise HTTPException(status_code=400, detail="Tipo collegamento non valido")
+
+    if kind != "none" and any(
+        normalize_mac(item.get("sensor_target_device_id")) == wanted
+        for item in topology.get("port_assignments", [])
+    ):
+        raise HTTPException(status_code=409, detail="L'interfaccia Ã¨ dichiarata come endpoint Security Sensor passivo e non puÃ² ricevere un attachment LAN/Wi-Fi")
 
     nodes = {str(item.get("id")): item for item in topology.get("nodes", [])}
     if kind != "none":
@@ -1910,10 +2025,10 @@ def apply_device_attachment(topology: dict[str, Any], mac: str, attachment_type:
     if kind == "infrastructure":
         target_node = nodes[parent]
         if str(target_node.get("type") or "") not in {"router", "switch", "access_point"}:
-            raise HTTPException(status_code=400, detail="Il dispositivo può rappresentare solo un router, switch managed o access point")
+            raise HTTPException(status_code=400, detail="Il dispositivo puÃ² rappresentare solo un router, switch managed o access point")
         existing_device = normalize_mac(target_node.get("device_id"))
         if existing_device and existing_device != wanted:
-            raise HTTPException(status_code=409, detail="Il nodo infrastrutturale è già associato a un altro dispositivo")
+            raise HTTPException(status_code=409, detail="Il nodo infrastrutturale Ã¨ giÃ  associato a un altro dispositivo")
         target_node["device_id"] = wanted
         target_node["binding_source"] = source
     elif kind == "wired":
@@ -1931,12 +2046,12 @@ def apply_device_attachment(topology: dict[str, Any], mac: str, attachment_type:
             target = default_port_assignment(parent, port)
             assignments.append(target)
         if normalize_port_role(target.get("role")) != "access":
-            raise HTTPException(status_code=409, detail="Il dispositivo può essere associato solo a una porta access disponibile")
+            raise HTTPException(status_code=409, detail="Il dispositivo puÃ² essere associato solo a una porta access disponibile")
         existing_device = normalize_mac(target.get("device_id"))
         if existing_device and existing_device != wanted:
-            raise HTTPException(status_code=409, detail="La porta è già associata a un altro dispositivo")
+            raise HTTPException(status_code=409, detail="La porta Ã¨ giÃ  associata a un altro dispositivo")
         if target.get("downstream_node_id"):
-            raise HTTPException(status_code=409, detail="La porta è già usata come collegamento verso un apparato a valle")
+            raise HTTPException(status_code=409, detail="La porta Ã¨ giÃ  usata come collegamento verso un apparato a valle")
         target["device_id"] = wanted
         target["assignment_source"] = source
     elif kind == "wifi":
@@ -1944,9 +2059,21 @@ def apply_device_attachment(topology: dict[str, Any], mac: str, attachment_type:
             raise HTTPException(status_code=400, detail="Il padre Wi-Fi deve essere un router o access point")
         topology.setdefault("wireless_assignments", []).append({"device_id": wanted, "parent_node_id": parent, "assignment_source": source})
     elif kind == "passive":
-        if str(nodes[parent].get("type")) != "unmanaged_switch":
+        parent_node = nodes[parent]
+        if str(parent_node.get("type")) != "unmanaged_switch":
             raise HTTPException(status_code=400, detail="Il padre deve essere uno switch unmanaged")
-        topology.setdefault("passive_assignments", []).append({"device_id": wanted, "parent_node_id": parent, "assignment_source": source})
+        if parent_port is not None:
+            port = int(parent_port)
+            if port < 1 or port > int(parent_node.get("physical_ports", 0) or 0):
+                raise HTTPException(status_code=400, detail="Porta fisica unmanaged fuori dall'intervallo dichiarato")
+            if any(
+                str(item.get("parent_node_id") or "") == parent
+                and item.get("parent_port") not in (None, "")
+                and int(item.get("parent_port")) == port
+                for item in topology.get("passive_assignments", [])
+            ):
+                raise HTTPException(status_code=409, detail="Porta fisica unmanaged gia' assegnata")
+        topology.setdefault("passive_assignments", []).append({"device_id": wanted, "parent_node_id": parent, "parent_port": parent_port, "assignment_source": source})
 
     return topology
 
@@ -1971,7 +2098,10 @@ def merged_devices() -> list[dict[str, Any]]:
     internet_states = bulk_internet_states(states)
     notification_preferences = state_notification_preferences()
     notification_policies = state_notification_policies()
-    topology = network_topology()
+    topology = read_topology_for_enrichment()
+    topology_available = topology is not None
+    if topology is None:
+        topology = {"nodes": [], "links": [], "port_assignments": [], "wireless_assignments": [], "passive_assignments": []}
     decisions = discovery_decisions()
     # V2 Alpha3: una decisione IGNORED e' uno stato persistente di onboarding.
     # Deve restare consultabile anche se il record non e' piu' presente nel
@@ -2010,7 +2140,7 @@ def merged_devices() -> list[dict[str, Any]]:
             and registered_ip_owner[ip] != mac
         )
 
-        # I record sintetici, i conflitti già storicizzati e i duplicati IP
+        # I record sintetici, i conflitti giÃ  storicizzati e i duplicati IP
         # correnti restano consultabili negli endpoint evento, ma non entrano
         # nell'inventario principale dell'app.
         if is_synthetic_mac(mac) or duplicate_registered_ip:
@@ -2044,6 +2174,11 @@ def merged_devices() -> list[dict[str, Any]]:
             ),
             "system_role": "sentinel_host" if mac == sentinel_host_mac else None,
             "is_sentinel_host": mac == sentinel_host_mac,
+            "topology_available": topology_available,
+            "is_security_sensor_endpoint": any(
+                normalize_mac(assignment.get("sensor_target_device_id")) == mac
+                for assignment in topology.get("port_assignments", [])
+            ),
             "internet_manageable": bool(
                 ip and ip not in {"none", "unknown"}
             ),
@@ -2077,7 +2212,16 @@ def health() -> dict[str, Any]:
     }
 
 def _core_topology_summary() -> dict[str, Any]:
-    topology = network_topology()
+    topology = read_topology_for_enrichment()
+    if topology is None:
+        return {
+            "complete": False,
+            "topology_available": False,
+            "sentinel_host_count": 0,
+            "host_linked": False,
+            "unassigned_devices": None,
+            "incomplete_links": None,
+        }
     nodes = [item for item in topology.get("nodes", []) if isinstance(item, dict)]
     links = [item for item in topology.get("links", []) if isinstance(item, dict) and item.get("enabled", True) is not False]
     roots = [item for item in nodes if str(item.get("type", "")).strip().lower() == "sentinel_host"]
@@ -2097,6 +2241,8 @@ def _core_topology_summary() -> dict[str, Any]:
     for item in registered:
         if item.get("is_sentinel_host") is True:
             continue
+        if item.get("is_security_sensor_endpoint") is True:
+            continue
         attachment = str(item.get("attachment_type") or "none").strip().lower()
         if attachment == "none":
             uncovered.append(str(item.get("mac") or item.get("name") or "device"))
@@ -2111,6 +2257,7 @@ def _core_topology_summary() -> dict[str, Any]:
     complete = len(roots) == 1 and host_linked and not incomplete_links and not uncovered
     return {
         "complete": complete,
+        "topology_available": True,
         "sentinel_host_count": len(roots),
         "host_linked": host_linked,
         "unassigned_devices": len(uncovered),
@@ -2168,9 +2315,9 @@ def core_readiness() -> dict[str, Any]:
         attention.get("active_critical_unacknowledged_total") or 0
     )
 
-    # core-readiness deve riflettere anche l'attenzione autorevole già
-    # calcolata dall'Event Store. Un ACK non risolve una criticità:
-    # finché l'incidente critico è attivo, lo stato resta critical.
+    # core-readiness deve riflettere anche l'attenzione autorevole giÃ 
+    # calcolata dall'Event Store. Un ACK non risolve una criticitÃ :
+    # finchÃ© l'incidente critico Ã¨ attivo, lo stato resta critical.
     if active_critical > 0 or critical_essential or runtime.get("state") in {"critical", "down"}:
         operational_state = "critical"
     elif unknown_essential or runtime.get("state") == "unknown":
@@ -2334,14 +2481,14 @@ SUPPORTED_SNMP_PROFILES = [
         ],
         "description": (
             "Profilo verificato sullo SwitchPrincipale. "
-            "Le statistiche SNMP sono già raccolte da Telegraf."
+            "Le statistiche SNMP sono giÃ  raccolte da Telegraf."
         ),
     },
     {
         "id": "generic_managed_switch",
         "name": "Switch managed generico",
         "verified": False,
-        "status_label": "Compatibilità da verificare",
+        "status_label": "CompatibilitÃ  da verificare",
         "capabilities": [
             "reachability",
             "port_status",
@@ -2378,6 +2525,7 @@ def get_network_topology() -> dict[str, Any]:
 def update_network_topology(
     request: TopologyRequest,
 ) -> dict[str, Any]:
+    require_readable_topology()
     saved = save_network_topology(request.model_dump())
     append_action(
         "network_topology_changed",
@@ -2390,6 +2538,24 @@ def update_network_topology(
     return saved
 
 @app.patch(
+    "/api/v1/network-topology/nodes/{node_id}",
+    dependencies=[Depends(require_api_key)],
+)
+def update_topology_node(node_id: str, request: TopologyNodeConfigurationRequest) -> dict[str, Any]:
+    topology = require_readable_topology()
+    node = next((item for item in topology.get("nodes", []) if str(item.get("id")) == node_id), None)
+    if node is None:
+        raise HTTPException(status_code=404, detail="Apparato non trovato")
+    changes = request.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=400, detail="Nessuna modifica dichiarata")
+    if any(key in changes for key in ("physical_ports", "physical_port_labels")) and str(node.get("type")) != "unmanaged_switch":
+        raise HTTPException(status_code=400, detail="Le porte fisiche configurabili sono riservate agli switch unmanaged")
+    node.update(changes)
+    saved = save_network_topology(topology)
+    return next(item for item in saved["nodes"] if str(item.get("id")) == node_id)
+
+@app.patch(
     "/api/v1/network-topology/nodes/{node_id}/ports/{port}",
     dependencies=[Depends(require_api_key)],
 )
@@ -2398,7 +2564,7 @@ def update_topology_port(
     port: int,
     request: PortConfigurationRequest,
 ) -> dict[str, Any]:
-    topology = network_topology()
+    topology = require_readable_topology()
     node = next(
         (
             item for item in topology.get("nodes", [])
@@ -2472,7 +2638,7 @@ def update_topology_port(
         passive_device_ids = []
 
     if sum(bool(value) for value in (requested_device, requested_downstream, requested_upstream)) > 1:
-        raise HTTPException(status_code=400, detail="Una porta può avere una sola relazione strutturale")
+        raise HTTPException(status_code=400, detail="Una porta puÃ² avere una sola relazione strutturale")
 
     if requested_device:
         represented_node = next(
@@ -2486,7 +2652,7 @@ def update_topology_port(
         if represented_node is not None:
             raise HTTPException(
                 status_code=409,
-                detail="Il dispositivo rappresenta già un nodo infrastrutturale: modifica il binding dalla topologia o dal profilo dispositivo",
+                detail="Il dispositivo rappresenta giÃ  un nodo infrastrutturale: modifica il binding dalla topologia o dal profilo dispositivo",
             )
         # Una sola dipendenza canonica per dispositivo: sposta l'associazione,
         # senza creare configurazioni parallele.
@@ -2521,12 +2687,12 @@ def update_topology_port(
             None,
         )
         if existing_parent is not None:
-            raise HTTPException(status_code=409, detail="L'apparato a valle è già collegato a un'altra porta")
+            raise HTTPException(status_code=409, detail="L'apparato a valle Ã¨ giÃ  collegato a un'altra porta")
 
         if passive_device_ids is not None:
             if str(downstream_node.get("type")) != "unmanaged_switch":
                 if passive_device_ids:
-                    raise HTTPException(status_code=400, detail="Più dispositivi sulla stessa porta sono ammessi solo tramite uno switch unmanaged")
+                    raise HTTPException(status_code=400, detail="PiÃ¹ dispositivi sulla stessa porta sono ammessi solo tramite uno switch unmanaged")
             else:
                 normalized_passive = []
                 seen_passive: set[str] = set()
@@ -2568,9 +2734,9 @@ def update_topology_port(
             None,
         )
         if root_node is None or str(root_node.get("type")) != "sentinel_host":
-            raise HTTPException(status_code=400, detail="La porta upstream può riferirsi solo all’Host Sentinel")
+            raise HTTPException(status_code=400, detail="La porta upstream puÃ² riferirsi solo allâ€™Host Sentinel")
 
-        # Un solo primo apparato managed può essere collegato alla radice.
+        # Un solo primo apparato managed puÃ² essere collegato alla radice.
         for assignment in assignments:
             if (
                 str(assignment.get("upstream_node_id") or "").strip() == requested_upstream
@@ -2579,7 +2745,7 @@ def update_topology_port(
                     and int(assignment.get("port", 0) or 0) == port
                 )
             ):
-                raise HTTPException(status_code=409, detail="L’Host Sentinel è già collegato a un altro primo apparato managed")
+                raise HTTPException(status_code=409, detail="Lâ€™Host Sentinel Ã¨ giÃ  collegato a un altro primo apparato managed")
 
         # La porta principale Sentinel non rappresenta un device downstream.
         requested["device_id"] = None
@@ -2714,7 +2880,7 @@ def get_kuma_device_services(
         if str(monitor.get("target", "")).strip() != ip.strip():
             continue
 
-        # Il ping dei dispositivi è già gestito da Sentinel Reachability.
+        # Il ping dei dispositivi Ã¨ giÃ  gestito da Sentinel Reachability.
         # Kuma espone qui soltanto controlli applicativi aggiuntivi.
         monitor_type = str(monitor.get("type", "")).strip().lower()
         if monitor_type == "ping":
@@ -3225,7 +3391,7 @@ def wake_device(mac: str) -> dict[str, Any]:
             "status": "already_online",
             "mac": wanted,
             "ip": ip or None,
-            "message": "Il dispositivo risponde già al ping.",
+            "message": "Il dispositivo risponde giÃ  al ping.",
         }
 
     try:
@@ -3302,7 +3468,7 @@ def ignore_discovered_device(mac: str) -> dict[str, Any]:
     wanted = normalize_mac(mac)
     state = state_for_mac(wanted)
     if wanted in authorized_hosts():
-        raise HTTPException(status_code=409, detail="Il dispositivo è già registrato")
+        raise HTTPException(status_code=409, detail="Il dispositivo Ã¨ giÃ  registrato")
 
     with WRITE_LOCK:
         decisions = discovery_decisions()
@@ -3485,37 +3651,47 @@ def remove_device(
             normalized.discard(wanted)
             save_json(FILES["notified"], sorted(normalized))
 
-        topology = network_topology()
+        topology = read_topology_for_enrichment()
         topology_changed = False
-        for assignment in topology.get("port_assignments", []):
-            if normalize_mac(assignment.get("device_id")) == wanted:
-                assignment["device_id"] = None
-                topology_changed = True
-        before_wireless = len(topology.get("wireless_assignments", []))
-        topology["wireless_assignments"] = [
-            item for item in topology.get("wireless_assignments", [])
-            if normalize_mac(item.get("device_id")) != wanted
-        ]
-        topology_changed = topology_changed or len(topology["wireless_assignments"]) != before_wireless
-        before_passive = len(topology.get("passive_assignments", []))
-        topology["passive_assignments"] = [
-            item for item in topology.get("passive_assignments", [])
-            if normalize_mac(item.get("device_id")) != wanted
-        ]
-        topology_changed = topology_changed or len(topology["passive_assignments"]) != before_passive
-        if topology_changed:
-            save_network_topology(topology)
+        topology_cleanup = "unavailable"
+        if topology is not None:
+            for assignment in topology.get("port_assignments", []):
+                if normalize_mac(assignment.get("device_id")) == wanted:
+                    assignment["device_id"] = None
+                    topology_changed = True
+            before_wireless = len(topology.get("wireless_assignments", []))
+            topology["wireless_assignments"] = [
+                item for item in topology.get("wireless_assignments", [])
+                if normalize_mac(item.get("device_id")) != wanted
+            ]
+            topology_changed = topology_changed or len(topology["wireless_assignments"]) != before_wireless
+            before_passive = len(topology.get("passive_assignments", []))
+            topology["passive_assignments"] = [
+                item for item in topology.get("passive_assignments", [])
+                if normalize_mac(item.get("device_id")) != wanted
+            ]
+            topology_changed = topology_changed or len(topology["passive_assignments"]) != before_passive
+            try:
+                if topology_changed:
+                    save_network_topology(topology)
+                topology_cleanup = "completed" if topology_changed else "not_required"
+            except Exception:
+                # Device registration/removal is core state. A topology-store
+                # write failure must not roll back or obscure that operation.
+                topology_cleanup = "deferred"
 
         append_action(
             "remove_device",
             mac=wanted,
             ip=str(state.get("ip") or ""),
+            details={"topology_cleanup": topology_cleanup},
         )
 
     return {
         "status": "removed",
         "mac": wanted,
         "deleted_service_monitors": deleted_services,
+        "topology_cleanup": topology_cleanup,
     }
 
 @app.post(
@@ -3630,7 +3806,7 @@ def update_device_monitoring_profile(mac: str, request: DeviceMonitoringProfileR
     if current_attachment.get("attachment_type") == "sentinel_host":
         raise HTTPException(
             status_code=409,
-            detail="L’Host Sentinel si gestisce dalla topologia di rete, non come dispositivo ordinario",
+            detail="Lâ€™Host Sentinel si gestisce dalla topologia di rete, non come dispositivo ordinario",
         )
     state = state_for_mac(wanted)
     if wanted not in authorized_hosts():
@@ -3644,7 +3820,7 @@ def update_device_monitoring_profile(mac: str, request: DeviceMonitoringProfileR
         raise HTTPException(status_code=400, detail="Questa operazione accetta soltanto un'associazione manuale")
 
     with WRITE_LOCK:
-        topology = network_topology()
+        topology = require_readable_topology()
         updated_topology = apply_device_attachment(
             topology, wanted, request.attachment_type, request.parent_node_id, request.parent_port,
             assignment_source,
@@ -3669,6 +3845,35 @@ def update_device_monitoring_profile(mac: str, request: DeviceMonitoringProfileR
         "impact": impact,
         **device_attachment(wanted, saved_topology),
     }
+
+@app.put(
+    "/api/v1/devices/{mac}/topology-attachment",
+    dependencies=[Depends(require_api_key)],
+)
+def update_device_topology_attachment(mac: str, request: DeviceTopologyAttachmentRequest) -> dict[str, Any]:
+    """Change only the physical topology association of a registered device."""
+    wanted = normalize_mac(mac)
+    if wanted not in authorized_hosts():
+        raise HTTPException(status_code=409, detail="Il dispositivo deve essere registrato")
+    if device_attachment(wanted).get("attachment_type") == "sentinel_host":
+        raise HTTPException(status_code=409, detail="L'Host Sentinel si gestisce dalla topologia di rete")
+    assignment_source = normalize_assignment_source(request.assignment_source)
+    if assignment_source != "manual":
+        raise HTTPException(status_code=400, detail="Questa operazione accetta soltanto un'associazione manuale")
+
+    with WRITE_LOCK:
+        topology = require_readable_topology()
+        updated_topology = apply_device_attachment(
+            topology, wanted, request.attachment_type, request.parent_node_id,
+            request.parent_port, assignment_source,
+        )
+        saved_topology = save_network_topology(updated_topology)
+        append_action(
+            "device_topology_attachment_changed",
+            mac=wanted,
+            details={"attachment": device_attachment(wanted, saved_topology)},
+        )
+    return {"status": "updated", "mac": wanted, **device_attachment(wanted, saved_topology)}
 
 @app.get("/api/v1/devices/{mac}/internet", dependencies=[Depends(require_api_key)])
 def internet_status(mac: str) -> dict[str, Any]:
@@ -3695,7 +3900,7 @@ def change_internet_access(
     if emergency_active() and request.blocked:
         raise HTTPException(
             status_code=409,
-            detail="Il blocco Internet è sospeso durante la modalità emergenza",
+            detail="Il blocco Internet Ã¨ sospeso durante la modalitÃ  emergenza",
         )
 
     verified = set_wan_access(ip, request.blocked)
@@ -3808,8 +4013,8 @@ def restore_normal_mode(request: NormalModeRequest) -> dict[str, Any]:
                     desired_blocked = bool(details.get("blocked"))
                     current_blocked = live_wan_status(ip)
 
-                    # Evita scritture ridondanti: se il FRITZ!Box è già nello
-                    # stato salvato nello snapshot, non c'è nulla da ripristinare.
+                    # Evita scritture ridondanti: se il FRITZ!Box Ã¨ giÃ  nello
+                    # stato salvato nello snapshot, non c'Ã¨ nulla da ripristinare.
                     if current_blocked == desired_blocked:
                         continue
 
@@ -3853,7 +4058,8 @@ def restore_normal_mode(request: NormalModeRequest) -> dict[str, Any]:
 
 def _topology_path_to_node(node_id: str, topology: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Percorso descrittivo dalla radice Sentinel a un nodo, senza deduzioni per nome."""
-    topology = topology or network_topology()
+    if topology is None:
+        topology = read_topology_for_enrichment() or {"nodes": [], "links": [], "port_assignments": []}
     nodes = {
         str(node.get("id") or ""): node
         for node in topology.get("nodes", [])
@@ -3903,7 +4109,7 @@ def _topology_path_to_node(node_id: str, topology: dict[str, Any] | None = None)
                         {},
                     )
                     configured = str(assignment.get("label") or "").strip()
-                    port_label = f"Porta {port_number}" + (f" · {configured}" if configured else "")
+                    port_label = f"Porta {port_number}" + (f" Â· {configured}" if configured else "")
                 result.append({"kind": "port", "label": port_label, "port": port_number, "node_id": source_id})
         result.append({
             "kind": "node",
@@ -3915,7 +4121,9 @@ def _topology_path_to_node(node_id: str, topology: dict[str, Any] | None = None)
 
 def _event_topology_path(event: dict[str, Any]) -> list[dict[str, Any]]:
     """Espone solo percorsi strutturali verificabili dalla topologia canonica."""
-    topology = network_topology()
+    topology = read_topology_for_enrichment()
+    if topology is None:
+        return []
     entity_id = str(event.get("entity_id") or "")
     entity_type = str(event.get("entity_type") or "")
     entity_name = str(event.get("entity_name") or "").strip()
@@ -3941,7 +4149,7 @@ def _event_topology_path(event: dict[str, Any]) -> list[dict[str, Any]]:
             label = str(assignment.get("label") or "").strip()
             path.append({
                 "kind": "port",
-                "label": f"Porta {port}" + (f" · {label}" if label else ""),
+                "label": f"Porta {port}" + (f" Â· {label}" if label else ""),
                 "port": port,
                 "node_id": node_id,
             })
@@ -3979,7 +4187,7 @@ def _event_topology_path(event: dict[str, Any]) -> list[dict[str, Any]]:
                 {},
             )
             label = str(assignment.get("label") or "").strip()
-            path.append({"kind": "port", "label": f"Porta {port}" + (f" · {label}" if label else ""), "port": port, "node_id": target_node})
+            path.append({"kind": "port", "label": f"Porta {port}" + (f" Â· {label}" if label else ""), "port": port, "node_id": target_node})
         elif kind == "wifi":
             path.append({"kind": "medium", "label": "Wi-Fi"})
         elif kind == "passive":
@@ -4141,7 +4349,7 @@ def event_log_acknowledge(
         if detail == "only_open_events_can_be_acknowledged":
             raise HTTPException(
                 status_code=409,
-                detail="L'evento non è più attivo",
+                detail="L'evento non Ã¨ piÃ¹ attivo",
             ) from error
         raise
     if event is None:
@@ -4165,7 +4373,7 @@ def event_log_incident_context(
     event_id: int,
     reader_id: str = Query(default="owner", min_length=1, max_length=64),
 ) -> dict[str, Any]:
-    """Diagnostica causale: espone relazioni già persistite dall'Event Monitor."""
+    """Diagnostica causale: espone relazioni giÃ  persistite dall'Event Monitor."""
     context = EVENT_STORE.incident_context(event_id, reader_id=reader_id)
     if context is None:
         raise HTTPException(status_code=404, detail="Evento non trovato")
@@ -4276,7 +4484,7 @@ def network_metrics(range: str = "6h") -> dict[str, Any]:
         key=port_sort_key,
     )
 
-    topology = network_topology()
+    topology = read_topology_for_enrichment() or {"nodes": [], "links": [], "port_assignments": []}
     switch_node = next(
         (
             node for node in topology.get("nodes", [])

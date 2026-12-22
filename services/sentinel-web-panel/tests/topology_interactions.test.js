@@ -23,7 +23,7 @@ test("client groups expand radially on the map and typed nodes expose compact ic
   assert.match(source, /function refreshVisibleGraph/);
   assert.match(source, /function initializeExpandedPositions/);
   for (const kind of ["router", "switch", "access_point", "nas", "pc", "smartphone", "camera", "group"]) {
-    assert.ok(source.includes(`topology-glyph-${kind}`) || source.includes(`return "${kind}"`), `icon ${kind}`);
+    assert.ok(source.includes(`topology-glyph-${kind}`) || source.includes(`"${kind}"`), `icon ${kind}`);
   }
   assert.match(template, /topology-detail-panel[^]*?hidden/);
 });

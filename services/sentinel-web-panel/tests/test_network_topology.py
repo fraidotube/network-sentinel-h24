@@ -21,13 +21,18 @@ _SPEC.loader.exec_module(web)
 class NetworkTopologyViewTests(unittest.TestCase):
     def test_device_view_excludes_unregistered_and_host_rows(self):
         rows = web.topology_device_views([
-            {"mac": "02:00:00:00:00:31", "name": "Registered", "registered": True, "final_status": "online"},
+            {"mac": "02:00:00:00:00:31", "name": "Camera Ospiti", "category": "network", "registered": True, "final_status": "online"},
             {"mac": "02:00:00:00:00:32", "name": "Pending", "registered": False},
             {"mac": "02:00:00:00:00:33", "name": "Sentinel", "registered": True, "is_sentinel_host": True},
+            {"mac": "02:00:00:00:00:34", "name": "Mirror", "registered": True, "is_security_sensor_endpoint": True},
         ])
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["final_status"], "up")
-        self.assertEqual(rows[0]["assignment_source"], "unknown")
+        self.assertEqual(len(rows), 2)
+        camera = next(item for item in rows if item["mac"].endswith("31"))
+        self.assertEqual(camera["final_status"], "up")
+        self.assertEqual(camera["category"], "network")
+        self.assertEqual(camera["type"], "device")
+        sensor = next(item for item in rows if item["mac"].endswith("34"))
+        self.assertTrue(sensor["is_security_sensor_endpoint"])
 
     def test_canvas_payload_omits_raw_ip_and_notes(self):
         payload = web.topology_canvas_payload(
@@ -40,6 +45,18 @@ class NetworkTopologyViewTests(unittest.TestCase):
         self.assertNotIn("ip", node)
         self.assertNotIn("notes", node)
 
+    def test_canvas_payload_preserves_declared_unmanaged_and_span_fields(self):
+        payload = web.topology_canvas_payload(
+            {"nodes": [{"id": "gs105", "type": "unmanaged_switch", "ports": 0, "physical_ports": 5, "physical_port_labels": {"5": "Console"}}],
+             "links": [], "port_assignments": [{"node_id": "switch", "port": 8, "role": "sensor", "sensor_target_device_id": "02:00:00:00:00:35", "sensor_host_node_id": "host"}],
+             "wireless_assignments": [], "passive_assignments": [{"device_id": "02:00:00:00:00:36", "parent_node_id": "gs105", "parent_port": 5}]},
+            [], {"ports": []},
+        )
+        self.assertEqual(5, payload["topology"]["nodes"][0]["physical_ports"])
+        self.assertEqual(0, payload["topology"]["nodes"][0]["ports"])
+        self.assertEqual("02:00:00:00:00:35", payload["topology"]["port_assignments"][0]["sensor_target_device_id"])
+        self.assertEqual(5, payload["topology"]["passive_assignments"][0]["parent_port"])
+
     def test_topology_page_renders_interactive_and_confirmed_controls(self):
         context = {
             "title": "Rete", "username": "test", "csrf_token": "fixture", "visual_mode": "normal",
@@ -47,6 +64,7 @@ class NetworkTopologyViewTests(unittest.TestCase):
             "assignment_message": None, "assignment_ok": False, "rollback_message": None,
             "rollback_ok": False, "readiness": None, "topology_available": True,
             "devices_available": True, "nodes": [{"id": "ap-fixture", "name": "AP fixture", "type": "access_point"}],
+            "topology_counts": {"infrastructure": 1, "clients": 1, "links": 0, "unassigned": 1, "sensors": 0},
             "links": [], "port_assignments": [], "wireless_assignments": [], "passive_assignments": [],
             "unassigned_devices": [{"mac": "02:00:00:00:00:35", "name": "Fixture", "final_status": "up"}],
             "canvas_data": {"topology": {"nodes": [], "links": [], "port_assignments": [], "wireless_assignments": [], "passive_assignments": []}, "devices": [], "ports": []},
@@ -57,22 +75,27 @@ class NetworkTopologyViewTests(unittest.TestCase):
         self.assertIn("network-topology-canvas", html)
         self.assertIn("draggable=\"true\"", html)
         self.assertIn("confirm_assignment", html)
-        self.assertIn("topology.js?v=0.22.0-alpha1", html)
+        self.assertIn("topology.js?v=0.23.0-alpha3", html)
         self.assertEqual(html.count("data-topology-assignment-form"), 1)
         self.assertIn("data-assignment-cancel", html)
         self.assertIn("data-topology-auto-layout", html)
         self.assertIn("data-topology-fullscreen", html)
         self.assertIn("topology-detail-panel", html)
         self.assertIn("Dispositivi non assegnati", html)
+        self.assertIn("Binding infrastrutturale", html)
+        self.assertIn("Porta fisica", html)
 
     def test_confirmed_assignment_uses_existing_api_and_preserves_policy(self):
+        device_reads = 0
         async def fake_get(path, authenticated=False):
+            nonlocal device_reads
             if path == "/api/v1/devices/02:00:00:00:00:36":
-                return {"available": True, "data": {"registered": True, "attachment_type": "none"}}
+                device_reads += 1
+                if device_reads == 1:
+                    return {"available": True, "data": {"registered": True, "attachment_type": "none"}}
+                return {"available": True, "data": {"registered": True, "attachment_type": "wired", "parent_node_id": "switch-fixture", "parent_port": 1}}
             if path == "/api/v1/network-topology":
                 return {"available": True, "data": {"nodes": [{"id": "switch-fixture", "type": "switch", "ports": 2}], "port_assignments": []}}
-            if path.endswith("/notifications"):
-                return {"available": True, "data": {"enabled": False, "impact": "warning"}}
             raise AssertionError("unexpected API fixture path")
 
         write = AsyncMock(return_value={"ok": True, "data": {"status": "updated"}})
@@ -86,8 +109,54 @@ class NetworkTopologyViewTests(unittest.TestCase):
         self.assertIn("assignment=saved", response.headers["location"])
         sent = write.await_args.args[1]
         self.assertEqual(sent["assignment_source"], "manual")
-        self.assertFalse(sent["notifications_enabled"])
-        self.assertEqual(sent["impact"], "warning")
+        self.assertEqual(set(sent), {"attachment_type", "parent_node_id", "parent_port", "assignment_source"})
+
+    def test_assignment_readback_mismatch_is_not_reported_as_success(self):
+        device_reads = 0
+        async def fake_get(path, authenticated=False):
+            nonlocal device_reads
+            if path == "/api/v1/devices/02:00:00:00:00:39":
+                device_reads += 1
+                attachment = "none" if device_reads == 1 else "wired"
+                return {"available": True, "data": {"registered": True, "attachment_type": attachment, "parent_node_id": "switch-fixture", "parent_port": 2}}
+            if path == "/api/v1/network-topology":
+                return {"available": True, "data": {"nodes": [{"id": "switch-fixture", "type": "switch", "ports": 2}], "port_assignments": []}}
+            raise AssertionError(path)
+        write = AsyncMock(return_value={"ok": True, "data": {"status": "updated"}})
+        payload = {"csrf_token": "fixture", "device_mac": "02:00:00:00:00:39", "attachment_type": "wired", "parent_node_id": "switch-fixture", "parent_port": "1", "confirm_assignment": "on"}
+        with patch.object(web, "require_controlled_write", return_value={"username": "fixture"}), \
+             patch.object(web, "sentinel_get", side_effect=fake_get), \
+             patch.object(web, "sentinel_controlled_put", write), \
+             patch.object(web, "audit"):
+            response = TestClient(web.app).post("/network/topology/assign", data=payload, follow_redirects=False)
+        self.assertIn("assignment=failed", response.headers["location"])
+
+    def test_device_topology_form_uses_dedicated_endpoint_and_readback(self):
+        async def fake_get(path, authenticated=False):
+            self.assertEqual(path, "/api/v1/devices/02:00:00:00:00:3a")
+            return {"available": True, "data": {"registered": True, "attachment_type": "passive", "parent_node_id": "gs105-fixture", "parent_port": 5}}
+
+        write = AsyncMock(return_value={"ok": True, "data": {"status": "updated"}})
+        payload = {"csrf_token": "fixture", "attachment_type": "passive", "parent_node_id": "gs105-fixture", "parent_port": "5", "confirm_save": "yes"}
+        with patch.object(web, "require_controlled_write", return_value={"username": "fixture"}), \
+             patch.object(web, "sentinel_get", side_effect=fake_get), \
+             patch.object(web, "sentinel_controlled_put", write), \
+             patch.object(web, "audit"):
+            response = TestClient(web.app).post("/devices/02:00:00:00:00:3a/topology", data=payload, follow_redirects=False)
+        self.assertIn("topology_ok", response.headers["location"])
+        self.assertEqual(write.await_args.args[0], "/api/v1/devices/02:00:00:00:00:3a/topology-attachment")
+        self.assertEqual(set(write.await_args.args[1]), {"attachment_type", "parent_node_id", "parent_port", "assignment_source"})
+
+    def test_device_topology_form_reports_failed_readback(self):
+        async def fake_get(path, authenticated=False):
+            return {"available": True, "data": {"registered": True, "attachment_type": "none", "parent_node_id": None, "parent_port": None}}
+
+        with patch.object(web, "require_controlled_write", return_value={"username": "fixture"}), \
+             patch.object(web, "sentinel_get", side_effect=fake_get), \
+             patch.object(web, "sentinel_controlled_put", AsyncMock(return_value={"ok": True, "data": {"status": "updated"}})), \
+             patch.object(web, "audit"):
+            response = TestClient(web.app).post("/devices/02:00:00:00:00:3a/topology", data={"csrf_token": "fixture", "attachment_type": "passive", "parent_node_id": "gs105-fixture", "parent_port": "5", "confirm_save": "yes"}, follow_redirects=False)
+        self.assertIn("write_failed", response.headers["location"])
 
     def test_occupied_port_is_not_overwritten(self):
         async def fake_get(path, authenticated=False):

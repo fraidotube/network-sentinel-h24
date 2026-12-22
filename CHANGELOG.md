@@ -1,5 +1,22 @@
 # Changelog
 
+## Topology Independence e modello fisico — deploy validato 22/12/2026
+
+- ADR-13 e AGENTS.md rendono vincolante l'indipendenza del core da binding, SNMP e storage topologico.
+- Sentinel API 7.1-alpha6 introduce l'endpoint dedicato agli attachment; Web Panel 0.23.0-alpha3 lo usa senza modificare le policy notifiche. Event Monitor 2.0.0-alpha5 resta invariato in questo deploy.
+- Test locali: API 30/30, contratto versione 2/2, Web 9/9, Event Monitor recovery/security/E2E 9/7/1 e Node 4/4. Trasporti Telegram/FCM reali non esercitati dal test sintetico.
+- Deploy SAFE limitato ad API e Web, entrambi HTTP 200 e restart 0; readiness runtime vera. Backup SQLite online con quick_check ok.
+- Configurazione esplicita: cinque porte unmanaged dichiarate, zero porte SNMP, client manuale su porta 5; endpoint SPAN separato dal binding ordinario. Nessun dato di link o binding inferito.
+- Il gate headed precedente su fixture era passato; l'ultima ripetizione si e' fermata prima delle interazioni per timeout CDP Page.enable.
+
+## Topology Independence e modello fisico — snapshot predeploy (superato)
+
+- Formalizzata in AGENTS.md e ADR-13 l'indipendenza del core da binding, SNMP e storage topologico.
+- Sentinel API candidata `7.1-alpha4`: lettura topologia senza inizializzazione nel percorso inventario/readiness, porte unmanaged dichiarative, porta fisica opzionale per segmenti passivi e destinazione SPAN distinta dall'attachment device; errori/rifiuti non mutano il binding chiamante.
+- Web Panel candidato `0.23.0-alpha1`: editor apparati unmanaged, selezione destinazioni/porte compatibili, porte occupate non selezionabili, readback dopo salvataggi, icone basate su categoria reale e endpoint SPAN visibile senza comparire tra i non assegnati.
+- Event Monitor candidato `2.0.0-alpha5`: un errore topologia non riconcilia come recovery un drift storico.
+- Test locali: API 22/22, contratto versione 2/2, Web 7/7, Node 4/4, Event Monitor recovery 9/9, Security 7/7 e integrazione Topology Independence 1/1. Edge headed su profilo temporaneo ha verificato 50 client, layout, etichette, gruppi, selezione, spostamento/persistenza, associazione sintetica, Fullscreen/fallback e gestione errori. Il test integrato simula l'invio Telegram/FCM e non prova i trasporti runtime. Nessun deploy, backup runtime o modifica delle associazioni reali eseguiti.
+
 ## V2 - 21/12/2026
 
 ## Security pipeline - 22/12/2026

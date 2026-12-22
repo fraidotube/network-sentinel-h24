@@ -1,6 +1,16 @@
 # Incongruenze note della baseline recuperata
 
-Le note distinguono la baseline runtime dalle correzioni locali non ancora distribuite.
+## Topologia fisica e indipendenza del core — validata runtime
+
+API 7.1-alpha6 e Web 0.23.0-alpha3 sono attivi insieme a Event Monitor 2.0.0-alpha5. I container coinvolti sono running con restart 0; API essenziali HTTP 200 e configuration_ready=true. Cinque porte unmanaged sono dichiarate senza SNMP; il binding manuale del client usa la porta 5. Il target SPAN resta distinto dall'attachment ordinario. Readback: registrazione, policy e servizi invariati. Auto-binding resta disabilitato senza prova affidabile. Android non modificato.
+
+API 30/30, Web 9/9, Event Monitor recovery/security/E2E 9/7/1 e Node 4/4; il trasporto notifica reale non e' coperto dall'E2E sintetico. Un'ultima ripetizione visuale si e' fermata prima delle interazioni per timeout CDP, mentre il precedente gate headed su fixture era passato.
+
+## Topologia fisica e indipendenza del core — snapshot predeploy (superato)
+
+Snapshot predeploy iniziale: merged_devices e sentinel_host_status passavano dal caricamento topologico e potevano scrivere default; ora la lettura opzionale non scrive. Il modello distingue porte unmanaged dichiarative e target SPAN dal binding ordinario. La validazione headed completa era passata in una sessione precedente; una ripetizione recente si e' fermata al timeout CDP prima delle interazioni. Vedi ADR-13 e TEST_MATRIX T04/T05.
+
+Questa nota descrive lo snapshot predeploy iniziale; lo stato runtime successivo e' documentato all'inizio di questo file.
 
 ## URLhaus Security Collector
 
@@ -8,7 +18,7 @@ Il feed legacy keyless `urlhaus.abuse.ch/downloads/hostfile.txt` non e' piu' uti
 
 Il runtime ha mostrato 15.985 drop kernel su circa 47,29 milioni di pacchetti (circa 0,034%); nei due campioni disponibili i drop non sono aumentati. `alert_queue_overflow` era zero. I campioni CPU successivi non mostrano saturazione persistente; la causa dei drop non e' dimostrata. Nessun tuning Suricata e' stato modificato.
 
-## Security pipeline — runtime Collector Alpha6 / Event Monitor Alpha4
+## Security pipeline â€” runtime Collector Alpha6 / Event Monitor Alpha4
 
 Il 22 dicembre sono stati distribuiti Security Collector `1.1.0-alpha5`, Event Monitor `2.0.0-alpha4` e rotazione Suricata 8.0.6. Collector ed Event Monitor usano `/data` su ext4 locale; Event Store e outbox sono in WAL. Gli alert EVE live hanno identita' deterministica, deduplica in finestre di 5 minuti e checkpoint per file/offset. I batch di telemetria non-alert checkpointano ogni 128 righe; ogni alert checkpointa subito dopo l'outbox durable. Event Monitor salva tramite `EventStore.record(event_uuid=...)` e conferma la consegna dopo il commit.
 
@@ -72,3 +82,7 @@ Il codice conserva la topologia in Sentinel API, marca i binding legacy `unknown
 ## Topologia Web 0.22.0-alpha1
 
 UI deployata e verificata: quattro health check HTTP 200, API essenziali HTTP 200, restart 0 e topologia canonica invariata. Nessun binding reale modificato.
+
+## Topologia fisica e indipendenza del core — snapshot predeploy (superato)
+
+Il candidato locale API `7.1-alpha4`, Web `0.23.0-alpha1` ed Event Monitor `2.0.0-alpha5` non è distribuito. Le suite sintetiche API, Web, Node ed Event Monitor passano; Edge headed ha verificato il canvas con 50 client e Fullscreen/fallback. Il test integrato percorre inventario, registrazione, Event Monitor ed Event Store senza topologia e verifica due richieste notifica simulate senza duplicati; non prova il trasporto Telegram/FCM runtime. Nessun binding reale o servizio è stato modificato. Resta il preflight, backup e deploy SAFE con verifica runtime.

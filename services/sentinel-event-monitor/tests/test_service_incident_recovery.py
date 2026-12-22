@@ -63,6 +63,17 @@ class ServiceIncidentRecoveryTests(unittest.TestCase):
             with self.assertRaises(sqlite3.OperationalError):
                 connection.execute("UPDATE events SET lifecycle_status='resolved' WHERE id=?", (incident_id,))
 
+    def test_unavailable_topology_does_not_resolve_open_drift(self):
+        incident_id = self.store.record(
+            event_type="topology.unexpected_port_link", severity="ATTENZIONE",
+            source="event_monitor", entity_type="network", entity_id="port:fixture:3",
+            lifecycle_status="open", correlation_key="topology_drift:fixture:3",
+        )
+        state = {"topology_drift": {"fixture:3": {"open_event_id": incident_id}}}
+        keys = event_monitor.stale_topology_drift_keys(state, {}, False)
+        self.assertEqual([], keys)
+        self.assertEqual("open", self.row(incident_id)["lifecycle_status"])
+
     def test_multiple_open_incidents_resolve_and_parent_latest(self):
         older = self.down()
         newer = self.down()

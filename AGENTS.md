@@ -25,6 +25,14 @@ Prima di qualsiasi progettazione, correzione o implementazione, per ogni compone
 - L'assenza di alert non prova un recovery; non creare incidenti persistenti o risoluzioni senza una decisione e una prova positiva specifiche.
 - Limitare volume tramite deduplica/aggregazione persistente, mantenendo consegna idempotente, backlog e overflow osservabili; nessuno scarto silenzioso.
 
+## Topology Independence (obbligatoria)
+
+- La topologia è un'estensione del sistema, mai un prerequisito per discovery LAN/Wi-Fi, onboarding PENDING/REGISTERED/IGNORED, identità IP/MAC, autorizzazione, registrazione, Reachability, Event Monitor, lifecycle, notifiche Telegram/FCM, controlli Kuma, Wake-on-LAN, accesso Internet, Security Collector/Sensor, API, Android o Web.
+- Un device nuovo o senza binding continua a essere identificato, notificato, registrato e monitorato secondo le policy esistenti. Errori topologici, storage indisponibile o SNMP assente non possono bloccare o alterare il core.
+- Mantenere separati discovery, onboarding, monitoring, associazione fisica e correlazione topologica. Una modifica, rimozione o errore di binding non modifica registrazione, policy, servizi, storico, notifiche o monitoring del device.
+- Ogni cambiamento topologico deve includere regressioni end-to-end sintetiche LAN e Wi-Fi dal rilevamento alla registrazione senza topologia, oltre a prove di modifica, rimozione, rifiuto e storage indisponibile. Qualsiasi regressione del core blocca il deploy.
+- Non inferire attacchi, porte o link per compensare dati mancanti. SNMP indisponibile significa telemetria non disponibile, non assenza di collegamento fisico.
+
 ## Invarianti architetturali
 
 - Event Monitor resta l'autorita' centrale per correlazione, severita', lifecycle e notifiche autonome. Event Store persiste; API espone e gestisce operazioni autorizzate; App, Web Panel e Telegram sono interfacce della stessa logica. Non aggiungere un motore parallelo.

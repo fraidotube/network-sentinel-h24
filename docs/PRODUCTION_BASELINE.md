@@ -1,5 +1,17 @@
 # Baseline V2 dei sorgenti di produzione
 
+## Stato runtime dopo il consolidamento topologico — 22 dicembre 2026
+
+Sentinel API 7.1-alpha6, Web Panel 0.23.0-alpha3 ed Event Monitor 2.0.0-alpha5 sono le versioni runtime verificate. Sono stati ricreati soltanto API e Web; tutti risultano running con restart count zero. Health, core-readiness, system-status, network-topology e attention-summary restituiscono HTTP 200; configuration_ready=true.
+
+La topologia contiene configurazioni esplicite: cinque porte fisiche unmanaged, zero porte SNMP, un client manualmente associato alla porta 5 e una relazione SPAN dedicata distinta dal binding ordinario. Il readback ha confermato registrazione, policy, servizi e stato dispositivo invariati. Nessun auto-binding o dato link inventato; nessuna modifica fisica, Android o ad altri container.
+
+Backup predeploy di Compose, sorgenti, snapshot topologico, stato monitor e SQLite online backup (quick_check=ok); hash verificati e tag rollback disponibili. Test locali API 30/30, versione 2/2, Web 9/9, Event Monitor recovery/security/E2E 9/7/1, Node 4/4. L'E2E sintetico simula i trasporti Telegram/FCM. Il precedente gate headed grafico era passato; l'ultima ripetizione si e' fermata prima delle interazioni per timeout CDP Page.enable.
+
+## Stato dopo la revisione topologica — snapshot predeploy (superato)
+
+La produzione resta alle versioni verificate prima di questa revisione: Sentinel API `7.1-alpha3`, Web Panel `0.22.0-alpha1`, Event Monitor `2.0.0-alpha4`. Nel worktree è presente un candidato locale API `7.1-alpha4`, Web `0.23.0-alpha1`, Event Monitor `2.0.0-alpha5`; nessun tag descrive ancora immagini deployate. Le prove locali incluse Edge headed con fixture da 50 client e Fullscreen/fallback passano. Una prova integrata percorre inventario, registrazione, Event Monitor ed Event Store senza topologia, con trasporto Telegram/FCM simulato. Nessuna topologia o configurazione NAS è stata modificata. Il preflight/backup/deploy runtime resta da eseguire.
+
 Rilevazione: 20 dicembre 2026. Branch di lavoro: `develop/v2`. Base V1 congelata: commit `f702b734e9f662f84e2b37026de09a5412e60527`, tag `v1.0.0`.
 
 ## Ambito e provenienza
@@ -110,7 +122,7 @@ Il solo Web Panel e' stato ricostruito e ricreato con immagine finale `sha256:b1
 La UI usa mappa radiale con icone tipizzate, LAN blu continua, Wi-Fi turchese tratteggiato, griglia puntinata, posizioni locali indipendenti dai binding, layout automatico, fit, fullscreen, nodi spostabili, gruppi client e drawer non assegnati richiudibile. Chrome headed 159 su fixture sintetica da 50 client ha verificato interazioni e screenshot; screenshot conservato solo in TEMP locale. Il backup predeploy privato contiene sorgenti/Compose precedenti, riferimento immagine rollback e SQLite ottenuto con online backup (`quick_check=ok`). Nessuna assegnazione reale e' stata cambiata.
 
 
-### Web Panel 0.22.0-alpha1 — perfezionamento gruppi client
+### Web Panel 0.22.0-alpha1 â€” perfezionamento gruppi client
 
 Aggiornata la UI Web: gruppi LAN/Wi-Fi espandibili in client individuali radiali, selezionabili e spostabili; piu' gruppi simultanei e raggruppamento reversibile. Il drawer dei non assegnati usa card compatte e un solo modulo associazione a tutta larghezza. Posizioni/espansione sono locali e non alterano la topologia canonica. Chrome headed con fixture isolata fino a 50 client ha verificato espansione, spostamento, persistenza, raggruppamento, conferma associazione, errore storage e protezione porta sensor. Deploy runtime verificato nella sezione seguente.
 ### Deploy Web Panel 0.22.0-alpha1

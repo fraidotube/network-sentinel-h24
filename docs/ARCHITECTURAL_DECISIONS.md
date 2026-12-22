@@ -1,5 +1,11 @@
 # Decisioni architetturali riconciliate
 
+## ADR-13 — Topology Independence
+
+La topologia è un'estensione del core e non ne è un prerequisito. Discovery LAN/Wi-Fi, onboarding PENDING/REGISTERED/IGNORED, identità IP/MAC, autorizzazione, registrazione, Reachability, Event Monitor, lifecycle, notifiche Telegram/FCM, controlli Kuma, Wake-on-LAN, accesso Internet, Security e client API/Web/Android restano funzionanti con device non assegnati o topology storage/SNMP indisponibile. Discovery, onboarding, monitoring, associazione fisica e correlazione topologica restano percorsi separati. Un binding modificato, rimosso o rifiutato non cambia registrazione, policy, servizi, storico, notifiche o monitoring. Il backend topologia resta autorevole sui soli legami dichiarati; un errore di lettura non deve scrivere default o simulare recovery. Ogni rilascio topologico richiede test sintetici end-to-end LAN/Wi-Fi dalla discovery alla registrazione senza topologia e test di fallimento/rimozione che provino invarianti del core. Gate bloccante: qualsiasi regressione del core. Nessuna associazione, porta, reachability o telemetria può essere inferita dai nomi o dall'assenza di SNMP. Decisione vincolante dell'utente, 22 dicembre 2026.
+
+Le operazioni topologiche sui dispositivi registrati usano l'endpoint API dedicato `topology-attachment`, separato dall'endpoint monitoring-profile che modifica le policy. Un errore di validazione non scrive; modifica o rimozione dell'attachment non cambia notifiche, controlli servizio o identita' del dispositivo.
+
 Le decisioni seguenti provengono dal [contratto SAFE V1](freeze/NETWORK_SENTINEL_SAFE_CONTRACT_V1.md), dal [freeze finale](freeze/NETWORK_SENTINEL_V1_FINAL_FROZEN.md), dalle note Alpha consultate e dai sorgenti correnti. Sono invarianti da preservare; la presenza di codice V2 e' distinta da una nuova prova runtime. Le fonti esterne sono elencate in [PROJECT_CONTEXT](PROJECT_CONTEXT.md#fonti-consultate).
 
 ## ADR-01 — Una sola autorita' per gli incidenti

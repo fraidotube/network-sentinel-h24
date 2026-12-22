@@ -19,12 +19,20 @@
   const layoutKey = "sentinel.network-topology.layout.v2";
   const statusNames = { up: "Operativo", online: "Operativo", down: "Non raggiungibile", offline: "Non raggiungibile", pending: "In attesa", power_saving: "Risparmio energetico", unknown: "Non verificabile" };
   const typeNames = { sentinel_host: "Host Sentinel", router: "Router", switch: "Switch", unmanaged_switch: "Switch unmanaged", access_point: "Access point", nas: "NAS", pc: "Computer", smartphone: "Smartphone", camera: "Telecamera", device: "Dispositivo" };
-  const attachmentNames = { wired: "LAN", wifi: "Wi-Fi", passive: "Segmento passivo", infrastructure: "Apparato", none: "Non assegnato" };
+  const attachmentNames = { wired: "LAN", wifi: "Wi-Fi", passive: "Segmento unmanaged", sensor: "Collegamento SPAN passivo", infrastructure: "Binding infrastrutturale", none: "Non assegnato" };
   const sourceNames = { automatic: "Automatica", manual: "Manuale confermata", suggested: "Suggerita", unknown: "Origine sconosciuta" };
   const statusKey = (value) => ({ online: "up", offline: "down", unreachable: "down" }[String(value || "unknown").toLowerCase()] || String(value || "unknown").toLowerCase());
   const statusLabel = (value) => statusNames[statusKey(value)] || statusNames.unknown;
   const sourceLabel = (value) => sourceNames[value] || sourceNames.unknown;
   const safeMac = (value) => String(value || "").toUpperCase();
+  const attachmentPortLabel = (kind, value) => {
+    const port = Number(value);
+    if (!Number.isInteger(port) || port < 1) return "";
+    if (kind === "wired") return `Porta ${port}`;
+    if (kind === "passive") return `Porta fisica dichiarata ${port}`;
+    if (kind === "sensor") return `SPAN · porta ${port} configurata`;
+    return "";
+  };
   const positions = new Map();
   const expandedGroups = new Set();
   let savedLayout = { positions: {}, expanded: [] };
@@ -47,6 +55,10 @@
   for (const device of devices) {
     const kind = String(device.attachment_type || "none");
     if (["wired", "wifi", "passive"].includes(kind)) registerDevice(device.mac, device.parent_node_id, kind, device.assignment_source, device.parent_port, device.name);
+    if (device.is_security_sensor_endpoint) {
+      const sensor = portAssignments.find((assignment) => safeMac(assignment.sensor_target_device_id) === safeMac(device.mac));
+      if (sensor) registerDevice(device.mac, sensor.node_id, "sensor", "manual", sensor.port, device.name);
+    }
   }
   for (const item of portAssignments) if (item.device_id) registerDevice(item.device_id, item.node_id, "wired", item.assignment_source, item.port, item.label);
   for (const item of (topology.wireless_assignments || [])) registerDevice(item.device_id, item.parent_node_id, "wifi", item.assignment_source);
@@ -98,8 +110,8 @@
     } else {
       for (const child of children) {
         baseGraphNodes.push({ ...child, kind: "device", level: parentLevel + 1 });
-        const port = Number(child.port);
-        baseGraphEdges.push({ from: child.parentId, to: child.id, kind: child.kind, enabled: true, title: child.kind === "wired" && Number.isInteger(port) && port > 0 ? `Porta ${port}` : attachmentNames[child.kind], label: child.kind === "wired" && Number.isInteger(port) && port > 0 ? `Porta ${port}` : "" });
+        const label = attachmentPortLabel(child.kind, child.port);
+        baseGraphEdges.push({ from: child.parentId, to: child.id, kind: child.kind, enabled: true, title: label || attachmentNames[child.kind], label });
       }
     }
   }
@@ -117,8 +129,7 @@
       if (!expandedGroups.has(group.key)) continue;
       for (const child of group.children) {
         graphNodes.push({ ...child, kind: "device", level: group.level, parentId: group.parentId, linkKind: group.linkKind, groupKey: group.key });
-        const port = Number(child.port);
-        const label = child.kind === "wired" && Number.isInteger(port) && port > 0 ? `Porta ${port}` : "";
+        const label = attachmentPortLabel(child.kind, child.port);
         graphEdges.push({ from: child.parentId, to: child.id, kind: child.kind, enabled: true, title: label || attachmentNames[child.kind], label });
       }
     }
@@ -199,22 +210,17 @@
   }
   function nodeIcon(item) {
     if (item.kind === "group") return "group";
-    const raw = item.kind === "infrastructure" ? `${item.node.type} ${item.node.model} ${item.node.name}` : `${item.device.model || ""} ${item.device.type || ""} ${item.device.name || ""}`;
-    const text = raw.toLowerCase();
+    const text = String(item.kind === "infrastructure" ? item.node.type : item.device.category || item.device.type || "other").toLowerCase();
     if (item.kind === "infrastructure") {
       if (text.includes("access_point")) return "access_point";
       if (text.includes("switch") || text.includes("unmanaged")) return "switch";
-      if (text.includes("nas") || text.includes("storage")) return "nas";
       if (text.includes("sentinel_host")) return "server";
       if (text.includes("router")) return "router";
     }
-    if (/camera|telecamera|cctv|cam\b/.test(text)) return "camera";
-    if (/phone|smartphone|android|iphone|mobile/.test(text)) return "smartphone";
-    if (/nas|storage/.test(text)) return "nas";
-    if (/pc|computer|desktop|laptop|notebook/.test(text)) return "pc";
-    if (/access.point|\bap\b/.test(text)) return "access_point";
-    if (/switch/.test(text)) return "switch";
-    if (/router|gateway/.test(text)) return "router";
+    if (["camera", "telecamera"].includes(text)) return "camera";
+    if (["server", "nas"].includes(text)) return "nas";
+    if (["computer", "pc"].includes(text)) return "pc";
+    if (["mobile", "smartphone", "tablet", "telefono", "telefono / tablet"].includes(text)) return "smartphone";
     return "device";
   }
   function addIcon(group, icon) {
@@ -284,14 +290,34 @@
         const row = makeHtml("div", "", "topology-port-row");
         row.dataset.nodeId = String(node.id); row.dataset.port = String(number);
         row.append(makeHtml("strong", `${number} · ${cfg.label || metric?.name || `Porta ${number}`}`));
-        row.append(makeHtml("span", cfg.device_id || cfg.downstream_node_id || cfg.upstream_node_id || "Nessuna associazione"));
+        const sensorEndpoint = devices.find((device) => safeMac(device.mac) === safeMac(cfg.sensor_target_device_id));
+        row.append(makeHtml("span", sensorEndpoint ? `SPAN passivo → ${sensorEndpoint.name} · interfaccia sensore` : cfg.device_id || cfg.downstream_node_id || cfg.upstream_node_id || "Nessuna associazione"));
         row.append(makeHtml("span", metric ? (metric.oper_status === 1 ? "Link up" : metric.oper_status === 2 ? "Link down" : "Stato non verificabile") : "Telemetria non disponibile", "topology-port-state"));
         row.append(makeHtml("small", sourceLabel(cfg.assignment_source)));
-        if (String(cfg.role || "access") === "access" && !cfg.device_id && !cfg.downstream_node_id && !cfg.upstream_node_id) { row.dataset.dropNode = String(node.id); row.dataset.dropPort = String(number); }
+        if (String(cfg.role || "access") === "access" && !cfg.device_id && !cfg.downstream_node_id && !cfg.upstream_node_id) { row.dataset.dropNode = String(node.id); row.dataset.dropPort = String(number); row.dataset.dropType = "wired"; }
         const link = document.createElement("a"); link.className = "button-link"; link.href = `/network/ports/${encodeURIComponent(node.id)}/${number}/configure`; link.textContent = "Configura"; row.append(link);
         list.append(row);
       }
       details.append(list);
+    }
+    if (String(node.type) === "unmanaged_switch") {
+      const count = Math.max(0, Math.min(Number(node.physical_ports) || 0, 256));
+      details.append(makeHtml("h4", `Porte fisiche dichiarate · ${count} · non monitorate`));
+      const passive = (topology.passive_assignments || []).filter((item) => String(item.parent_node_id) === String(node.id));
+      const list = document.createElement("div"); list.className = "topology-port-list";
+      for (let number = 1; number <= count; number += 1) {
+        const assignment = passive.find((item) => Number(item.parent_port) === number);
+        const client = assignment && deviceByMac.get(safeMac(assignment.device_id));
+        const row = makeHtml("div", "", "topology-port-row");
+        row.append(makeHtml("strong", `${number} · ${node.physical_port_labels?.[String(number)] || `Porta ${number}`}`));
+        row.append(makeHtml("span", client?.name || "Associazione fisica non dichiarata"));
+        row.append(makeHtml("span", "Stato link non acquisito", "topology-port-state"));
+        row.append(makeHtml("small", assignment ? sourceLabel(assignment.assignment_source) : "Disponibile"));
+        if (!assignment) { row.dataset.dropNode = String(node.id); row.dataset.dropPort = String(number); row.dataset.dropType = "passive"; }
+        list.append(row);
+      }
+      details.append(list);
+      const configure = document.createElement("a"); configure.className = "button-link"; configure.href = `/network/nodes/${encodeURIComponent(node.id)}/configure`; configure.textContent = "Configura apparato e porte dichiarate"; details.append(configure);
     }
     if (["router", "access_point"].includes(String(node.type))) {
       const drop = makeHtml("p", "Associazione Wi-Fi manuale: trascina un dispositivo non assegnato qui e conferma.", "topology-drop-target");
@@ -347,7 +373,9 @@
       path.querySelector("title").textContent = edge.title || "Collegamento configurato";
       edgeLayer.append(path);
       if (edge.label) {
-        const label = makeSvg("text", { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 7, class: "topology-edge-label", "text-anchor": "middle" });
+        const dx = b.x - a.x; const dy = b.y - a.y; const length = Math.max(1, Math.hypot(dx, dy));
+        const labelOffset = edge.kind === "sensor" ? 26 : edge.kind === "passive" ? -18 : 0;
+        const label = makeSvg("text", { x: (a.x + b.x) / 2 + (-dy / length) * labelOffset, y: (a.y + b.y) / 2 + (dx / length) * labelOffset - 7, class: "topology-edge-label", "text-anchor": "middle" });
         label.textContent = edge.label; edgeLayer.append(label);
       }
     }
@@ -455,9 +483,33 @@
   document.querySelector("[data-topology-auto-layout]")?.addEventListener("click", autoLayout);
   document.querySelector("[data-topology-fullscreen]")?.addEventListener("click", () => {
     const target = document.querySelector(".topology-stage");
-    if (document.fullscreenElement) document.exitFullscreen?.(); else target?.requestFullscreen?.();
+    if (!target) return;
+    if (document.fullscreenElement) { document.exitFullscreen?.(); return; }
+    if (target.classList.contains("topology-fullscreen-fallback")) {
+      target.classList.remove("topology-fullscreen-fallback");
+      fitToView();
+      return;
+    }
+    if (typeof target.requestFullscreen === "function") {
+      target.requestFullscreen().catch(() => {
+        target.classList.add("topology-fullscreen-fallback");
+        fitToView();
+      });
+    } else {
+      target.classList.add("topology-fullscreen-fallback");
+      fitToView();
+    }
   });
-  document.addEventListener("fullscreenchange", fitToView);
+  document.addEventListener("fullscreenchange", () => {
+    document.querySelector(".topology-stage")?.classList.remove("topology-fullscreen-fallback");
+    fitToView();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      document.querySelector(".topology-stage.topology-fullscreen-fallback")?.classList.remove("topology-fullscreen-fallback");
+      fitToView();
+    }
+  });
   svg.addEventListener("wheel", (event) => { event.preventDefault(); zoomAt(event, event.deltaY < 0 ? 0.9 : 1.1); }, { passive: false });
   let pan = null;
   svg.addEventListener("pointerdown", (event) => {
@@ -490,11 +542,38 @@
     const card = cards.get(safeMac(mac));
     if (!card || !assignmentForm) return;
     assignmentForm.reset(); assignmentForm.elements.device_mac.value = safeMac(mac);
+    updateAssociationOptions();
     assignmentForm.hidden = false;
     if (assignmentDrawer) assignmentDrawer.open = true;
     assignmentForm.scrollIntoView({ behavior: "smooth", block: "nearest" });
     assignmentForm.elements.attachment_type.focus();
   }
+  function updateAssociationOptions() {
+    if (!assignmentForm) return;
+    const kind = assignmentForm.elements.attachment_type.value;
+    const parent = assignmentForm.elements.parent_node_id;
+    const port = assignmentForm.elements.parent_port;
+    const allowed = { wired: ["router", "switch", "access_point"], wifi: ["router", "access_point"], passive: ["unmanaged_switch"], infrastructure: ["router", "switch", "access_point"] }[kind] || [];
+    Array.from(parent.options).forEach((option) => { if (option.dataset.nodeType) option.hidden = !allowed.includes(option.dataset.nodeType); });
+    Array.from(port.options).forEach((option) => {
+      if (!option.dataset.nodeId) return;
+      option.hidden = option.dataset.nodeId !== parent.value || option.dataset.portKind !== kind;
+      let occupied = false;
+      if (kind === "wired") {
+        const row = portAssignments.find((item) => String(item.node_id) === option.dataset.nodeId && Number(item.port) === Number(option.value));
+        occupied = Boolean(row && (row.device_id || row.downstream_node_id || row.upstream_node_id || String(row.role || "access") !== "access" || row.enabled === false));
+      } else if (kind === "passive") {
+        occupied = (topology.passive_assignments || []).some((item) => String(item.parent_node_id) === option.dataset.nodeId && Number(item.parent_port) === Number(option.value) && safeMac(item.device_id) !== safeMac(assignmentForm.elements.device_mac.value));
+      }
+      option.disabled = option.hidden || occupied;
+    });
+    port.disabled = !["wired", "passive"].includes(kind);
+    port.required = kind === "wired";
+    if (kind === "wired" && port.value === "") port.value = "";
+    if (kind !== "passive" && kind !== "wired") port.value = "";
+  }
+  assignmentForm?.elements.attachment_type.addEventListener("change", () => { assignmentForm.elements.parent_node_id.value = ""; assignmentForm.elements.parent_port.value = ""; updateAssociationOptions(); });
+  assignmentForm?.elements.parent_node_id.addEventListener("change", () => { assignmentForm.elements.parent_port.value = ""; updateAssociationOptions(); });
   document.querySelectorAll("[data-association-open]").forEach((button) => button.addEventListener("click", () => openAssociation(button.dataset.deviceMac)));
   document.querySelector("[data-assignment-cancel]")?.addEventListener("click", () => {
     assignmentForm?.reset(); if (assignmentForm) assignmentForm.hidden = true;
@@ -512,7 +591,7 @@
     const form = assignmentForm;
     if (!cards.has(safeMac(mac)) || !form) return;
     openAssociation(mac);
-    form.elements.attachment_type.value = kind; form.elements.parent_node_id.value = nodeId; form.elements.parent_port.value = portNumber;
+    form.elements.attachment_type.value = kind; form.elements.parent_node_id.value = nodeId; updateAssociationOptions(); form.elements.parent_port.value = portNumber;
     const preview = form.querySelector("[data-assignment-preview]");
     if (preview) preview.textContent = `Associazione ${attachmentNames[kind]} selezionata su ${nodeById.get(nodeId)?.name || nodeId}${portNumber ? `, porta ${portNumber}` : ""}. Conferma prima di salvare.`;
     assignmentDrawer?.setAttribute("open", ""); form.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -529,7 +608,7 @@
     if (!target) return;
     event.preventDefault(); target.classList.remove("topology-drop-active");
     const mac = event.dataTransfer?.getData("text/plain") || "";
-    if (target.dataset.dropPort) setAssignmentTarget(target, mac, "wired", target.dataset.dropNode, target.dataset.dropPort);
+    if (target.dataset.dropPort) setAssignmentTarget(target, mac, target.dataset.dropType || "wired", target.dataset.dropNode, target.dataset.dropPort);
     else if (target.dataset.dropType) setAssignmentTarget(target, mac, target.dataset.dropType, target.dataset.dropNode);
   });
 })();
