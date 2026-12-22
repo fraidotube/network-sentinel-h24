@@ -57,11 +57,11 @@ function pageHtml() {
   const payload = JSON.stringify(fixtureData()).replace(/</g, "\\u003c");
   const cards = state.assigned ? "" : [newMac, retryMac].map((mac) => {
     const name = mac === newMac ? "Nuova telecamera" : "Client retry";
-    return `<article class="topology-device-card" draggable="true" data-topology-device="${mac}"><span class="topology-device-mini-icon">${name[0]}</span><span class="topology-device-mini-name">${name}</span><i class="topology-legend-dot pending"></i><details class="topology-assignment-options"><summary>Associa</summary><form data-assignment-form><input type="hidden" name="device_mac" value="${mac}"><select name="attachment_type"><option value="wired">LAN cablata</option></select><select name="parent_node_id"><option value="switch-fixture">Switch sintetico</option></select><input name="parent_port"><p data-assignment-preview></p><label><input type="checkbox" name="confirm_assignment" required> Confermo</label><button type="submit">Salva</button></form></details></article>`;
+    const type = mac === newMac ? "camera" : "pc";
+    return `<article class="topology-device-card" draggable="true" data-topology-device="${mac}" data-device-type="${type}" data-device-name="${name}"><span class="topology-device-mini-icon" aria-hidden="true"></span><span class="topology-device-mini-name">${name}</span><i class="topology-legend-dot pending"></i><button type="button" data-association-open data-device-mac="${mac}">Associa</button></article>`;
   }).join("");
-  return `<!doctype html><meta charset="utf-8"><title>Fixture topologia sintetica</title><style>:root{--text:#e1ebf8;--soft:#91a7c2;--border:#30435e;--card:#12243c;--card-alt:#0f2036}body{margin:0;padding:16px;background:#081326;color:#e1ebf8;font:14px Arial,sans-serif}</style><style>${style}</style><main class="topology-stage"><div class="topology-toolbar"><div class="topology-legend"><span>LAN</span><span>Wi-Fi</span></div><div class="topology-actions"><button data-topology-zoom="out">−</button><button data-topology-zoom="in">+</button><button data-topology-zoom="fit">Adatta</button><button data-topology-auto-layout>Layout automatico</button><button data-topology-fullscreen>Schermo intero</button></div></div><p class="topology-hint">Sposta nodi e usa zoom/pan</p><div class="topology-map-frame"><svg id="network-topology-canvas" class="topology-canvas" tabindex="0"><g data-topology-world></g></svg><aside class="topology-detail-panel" id="topology-detail-panel" hidden><button data-topology-details-close>×</button><div id="topology-details"></div></aside></div><details class="topology-unassigned-drawer"><summary>Dispositivi non assegnati <span class="count-chip">2</span></summary><div class="topology-unassigned-list">${cards}</div></details></main><script id="network-topology-data" type="application/json">${payload}</script><script>${topologyJs}</script><script>document.querySelectorAll('[data-assignment-form]').forEach(form=>form.addEventListener('submit',async e=>{e.preventDefault();const p=form.querySelector('[data-assignment-preview]');const r=await fetch('/test/assign',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({mac:form.elements.device_mac.value,port:Number(form.elements.parent_port.value),confirmed:form.elements.confirm_assignment.checked,role:'access'})});const j=await r.json();p.textContent=r.ok?'Associazione salvata':'Errore: '+j.error;p.dataset.result=r.ok?'ok':'error'}))</script>`;
+  return `<!doctype html><meta charset="utf-8"><title>Fixture topologia sintetica</title><style>:root{--text:#e1ebf8;--soft:#91a7c2;--border:#30435e;--card:#12243c;--card-alt:#0f2036}body{margin:0;padding:16px;background:#081326;color:#e1ebf8;font:14px Arial,sans-serif}</style><style>${style}</style><main class="topology-stage"><div class="topology-toolbar"><div class="topology-legend"><span>LAN</span><span>Wi-Fi</span></div><div class="topology-actions"><button data-topology-zoom="out">−</button><button data-topology-zoom="in">+</button><button data-topology-zoom="fit">Adatta</button><button data-topology-auto-layout>Layout automatico</button><button data-topology-fullscreen>Schermo intero</button></div></div><p class="topology-hint">Sposta nodi e usa zoom/pan</p><div class="topology-map-frame"><svg id="network-topology-canvas" class="topology-canvas" tabindex="0"><g data-topology-world></g></svg><aside class="topology-detail-panel" id="topology-detail-panel" hidden><button data-topology-details-close>×</button><div id="topology-details"></div></aside></div><details class="topology-unassigned-drawer"><summary>Dispositivi non assegnati <span class="count-chip">2</span></summary><div class="topology-unassigned-list">${cards}</div><form class="topology-assignment-module" data-topology-assignment-form hidden><input type="hidden" name="csrf_token" value="fixture"><input type="hidden" name="device_mac"><label>Collegamento<select name="attachment_type" required><option value="">Scegli tipo</option><option value="wired">LAN cablata</option><option value="wifi">Wi-Fi manuale</option><option value="passive">Segmento unmanaged</option><option value="infrastructure">Apparato</option></select></label><label>Apparato<select name="parent_node_id" required><option value="">Scegli apparato</option><option value="switch-fixture">Switch sintetico</option><option value="ap-fixture">Access point sintetico</option></select></label><label>Porta<input name="parent_port"></label><p data-assignment-preview></p><label><input type="checkbox" name="confirm_assignment" required> Confermo</label><div class="topology-assignment-actions"><button type="button" data-assignment-cancel>Annulla</button><button type="submit">Salva</button></div></form></details></main><script id="network-topology-data" type="application/json">${payload}</script><script>${topologyJs}</script><script>document.querySelector('[data-topology-assignment-form]').addEventListener('submit',async e=>{e.preventDefault();const p=e.currentTarget.querySelector('[data-assignment-preview]');const f=e.currentTarget;const r=await fetch('/test/assign',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({mac:f.elements.device_mac.value,port:Number(f.elements.parent_port.value),confirmed:f.elements.confirm_assignment.checked,role:'access'})});const j=await r.json();p.textContent=r.ok?'Associazione salvata':'Errore: '+j.error;p.dataset.result=r.ok?'ok':'error'})</script>`;
 }
-
 const server = http.createServer((request, response) => {
   if (request.method === "GET" && request.url === "/fixture") {
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" }); response.end(pageHtml()); return;
@@ -204,33 +204,72 @@ async function main() {
 
     await click('[data-node-id="group:switch-fixture|wired"]');
     assert.equal(await evaluate("document.querySelector('#topology-detail-panel').hidden"), false, "selecting group opens details");
-    await click(".topology-detail-panel button.secondary");
-    assert.equal(await evaluate("document.querySelectorAll('.topology-group-list li').length"), 25, "group expansion lists all 25 attached clients without crowding the map");
-    assert.equal(await evaluate("document.querySelectorAll('.topology-node').length"), 5, "expanded group remains one compact graph node");
-    const icons = await evaluate("JSON.stringify(Array.from(document.querySelectorAll('.topology-group-list li')).map(e=>e.dataset.icon))");
-    for (const kind of ["pc", "smartphone", "camera", "nas"]) assert.ok(JSON.parse(icons).includes(kind), `detailed grouped icon ${kind}`);
-    const positions = JSON.parse(await evaluate("JSON.stringify(Array.from(document.querySelectorAll('.topology-node')).map(e=>{const m=e.transform.baseVal.consolidate().matrix;return [m.e,m.f]}))"));
-    for (let i = 0; i < positions.length; i += 1) for (let j = i + 1; j < positions.length; j += 1) assert.ok(Math.hypot(positions[i][0] - positions[j][0], positions[i][1] - positions[j][1]) >= 100, "visible radial nodes do not overlap");
-    console.log("Group detail and radial separation verified");
+    await click(".topology-detail-panel .topology-group-toggle");
+    assert.equal(await evaluate("document.querySelectorAll('.topology-node').length"), 29, "expanded wired group renders 25 individual clients on the canvas");
+    assert.equal(await evaluate("document.querySelectorAll('.topology-node[data-icon=group]').length"), 1, "unexpanded Wi-Fi group remains aggregated");
+    const wiredIcons = JSON.parse(await evaluate("JSON.stringify(Array.from(document.querySelectorAll('.topology-node[data-node-id^=\\\"device:\\\"]')).map(e=>e.dataset.icon))"));
+    for (const kind of ["pc", "smartphone", "camera", "nas", "device"]) assert.ok(wiredIcons.includes(kind), `expanded clients use typed icon ${kind}`);
+    assert.ok(await evaluate("Array.from(document.querySelectorAll('.topology-node')).every(e=>e.querySelector('.topology-status'))"), "each expanded client has an individual status dot");
+    assert.match(await evaluate("Array.from(document.querySelectorAll('.topology-edge-label')).map(e=>e.textContent).join(' ' )"), /P1.*P27/, "configured structural ports are labeled on the link");
+    const wiredPositions = JSON.parse(await evaluate("JSON.stringify(Array.from(document.querySelectorAll('.topology-node')).map(e=>{const m=e.transform.baseVal.consolidate().matrix;return [m.e,m.f]}))"));
+    for (let i=0;i<wiredPositions.length;i+=1) for (let j=i+1;j<wiredPositions.length;j+=1) assert.ok(Math.hypot(wiredPositions[i][0]-wiredPositions[j][0],wiredPositions[i][1]-wiredPositions[j][1])>=112,"expanded nodes do not overlap");
+    const childMac="02:00:00:01:01:01"; const childSelector=`[data-node-id="device:${childMac}"]`;
+    await click(childSelector);
+    assert.match(await evaluate("document.querySelector('.topology-detail-title').textContent"),/PC cablato 01/,"individual client details open on selection");
+    assert.ok(await evaluate("(()=>{const n=document.querySelector('[data-node-id=\\\"device:02:00:00:01:01:01\\\"]'),d=document.querySelector('#topology-detail-panel'),a=n.getBoundingClientRect(),b=d.getBoundingClientRect();return a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top})()"),"detail panel is positioned away from the selected node");
+    const childBefore=JSON.parse(await evaluate("JSON.stringify(JSON.parse(localStorage.getItem('sentinel.network-topology.layout.v2')).positions['device:02:00:00:01:01:01'])"));
+    const outward=JSON.parse(await evaluate("(()=>{const a=document.querySelector('[data-node-id=\\\"device:02:00:00:01:01:01\\\"]').getBoundingClientRect(),b=document.querySelector('[data-node-id=\\\"switch-fixture\\\"]').getBoundingClientRect(),x=a.left+a.width/2-b.left-b.width/2,y=a.top+a.height/2-b.top-b.height/2,l=Math.hypot(x,y)||1;return JSON.stringify({dx:140*x/l,dy:140*y/l})})()"));
+    await drag(childSelector,outward);
+    const childMoved=JSON.parse(await evaluate("JSON.stringify(JSON.parse(localStorage.getItem('sentinel.network-topology.layout.v2')).positions['device:02:00:00:01:01:01'])"));
+    assert.notDeepEqual(childMoved,childBefore,"expanded client can move and saves only its local position");
+    assert.equal(state.posts,0,"client movement does not alter canonical topology");
+    await cdp.send("Page.reload"); await wait(500);
+    assert.equal(await evaluate("document.querySelectorAll('.topology-node[data-node-id^=\\\"device:\\\"]').length"),25,"expanded state survives reload");
+    assert.equal((await evaluate("JSON.parse(localStorage.getItem('sentinel.network-topology.layout.v2')).positions['device:02:00:00:01:01:01'].x")),childMoved.x,"individual position survives reload");
+    await click('[data-node-id="group:ap-fixture|wifi"]');
+    await click(".topology-detail-panel .topology-group-toggle");
+    assert.equal(await evaluate("document.querySelectorAll('.topology-node[data-node-id^=\\\"device:\\\"]').length"),50,"multiple groups can stay expanded together");
+    const allPositions=JSON.parse(await evaluate("JSON.stringify(Array.from(document.querySelectorAll('.topology-node')).map(e=>{const m=e.transform.baseVal.consolidate().matrix;return {id:e.dataset.nodeId,x:m.e,y:m.f}}))"));
+    let nearest={distance:Infinity}; for(let i=0;i<allPositions.length;i+=1) for(let j=i+1;j<allPositions.length;j+=1){const distance=Math.hypot(allPositions[i].x-allPositions[j].x,allPositions[i].y-allPositions[j].y);if(distance<nearest.distance)nearest={distance,a:allPositions[i].id,b:allPositions[j].id}} console.log(`minimum simultaneous separation=${JSON.stringify(nearest)}`);
+    assert.ok(nearest.distance>=112,"simultaneous groups remain separated");
+    await click('[data-topology-zoom="fit"]');
+    await click(".topology-detail-close");
+    await click(childSelector);
+    assert.match(await evaluate("document.querySelector('.topology-detail-title').textContent"),/PC cablato 01/,"selecting wired individual after expanding both groups");
+    await click(".topology-detail-panel .topology-group-toggle");
+    assert.equal(await evaluate("document.querySelectorAll('.topology-node[data-node-id^=\\\"device:\\\"]').length"),25,"Raggruppa client collapses only the selected group");
+    assert.equal(await evaluate("document.querySelectorAll('.topology-node[data-icon=group]').length"),1,"collapsed group returns to one aggregate node");
+    console.log("collapsed group ids="+await evaluate("JSON.stringify(Array.from(document.querySelectorAll('.topology-node[data-icon=group]')).map(e=>e.dataset.nodeId))"));
+    await click('[data-node-id="group:switch-fixture|wired"]');
+    await click(".topology-detail-panel .topology-group-toggle");
+    assert.equal(await evaluate("document.querySelectorAll('.topology-node[data-node-id^=\\\"device:\\\"]').length"),50,"saved individual layout restores on re-expansion");
+    console.log("Multi-group expansion, individual movement, persistence, collapse and port labels verified");
+
+    await click('.topology-unassigned-drawer > summary');
+    await click('[data-association-open][data-device-mac="02:00:00:00:00:51"]');
+    assert.equal(await evaluate("document.querySelectorAll('[data-topology-assignment-form]').length"),1,"all unassigned cards share one association module");
+    assert.equal(await evaluate("document.querySelector('[data-topology-assignment-form]').hidden"),false,"Associa opens the dedicated module");
+    assert.equal(await evaluate("document.querySelectorAll('.topology-device-card form').length"),0,"association module does not deform device cards");
+    assert.ok(await evaluate("(()=>{const f=document.querySelector('[data-topology-assignment-form]');return f.scrollWidth<=f.clientWidth+1&&f.scrollHeight<=f.clientHeight+1})()"),"association module has no internal scrollbars or clipped fields");
+    await click('[data-assignment-cancel]');
+    assert.equal(await evaluate("document.querySelector('[data-topology-assignment-form]').hidden"),true,"Annulla closes the module");
 
     await click('[data-node-id="switch-fixture"]');
-    assert.ok(await evaluate("!!document.querySelector('[data-drop-port=\"26\"]')"), "free access port is a drop target");
-    assert.equal(await evaluate("!!document.querySelector('[data-drop-port=\"30\"]')"), false, "sensor/SPAN port is never a drop target");
+    assert.ok(await evaluate("!!document.querySelector('[data-drop-port=\\\"26\\\"]')"),"free access port is a drop target");
+    assert.equal(await evaluate("!!document.querySelector('[data-drop-port=\\\"30\\\"]')"),false,"sensor/SPAN port is never a drop target");
     await evaluate(`(()=>{const card=document.querySelector('[data-topology-device="${newMac}"]');const target=document.querySelector('[data-drop-port="26"]');const transfer=new DataTransfer();transfer.setData('text/plain','${newMac}');card.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:transfer}));target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));return true})()`);
-    assert.equal(await evaluate("document.querySelector('[name=parent_port]').value"), "26", "drop chooses the physical access port");
-    assert.match(await evaluate("document.querySelector('[data-assignment-preview]').textContent"), /Conferma/);
-    await evaluate("document.querySelector('[name=confirm_assignment]').checked=true;document.querySelector('form').requestSubmit()"); await wait(200);
-    assert.equal(await evaluate("document.querySelector('[data-assignment-preview]').dataset.result"), "ok", "confirmed association persists in the isolated fixture");
-    assert.equal(state.assigned, true);
-    state.failNext = true;
-    await evaluate(`(()=>{const card=document.querySelector('[data-topology-device="${retryMac}"]');const target=document.querySelector('[data-drop-port="26"]');const transfer=new DataTransfer();transfer.setData('text/plain','${retryMac}');card.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:transfer}));target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));card.querySelector('[name=confirm_assignment]').checked=true;card.querySelector('form').requestSubmit();return true})()`);
+    assert.equal(await evaluate("document.querySelector('[name=parent_port]').value"),"26","drop selects verified access port in shared form");
+    assert.equal(await evaluate("document.querySelector('[data-topology-assignment-form]').hidden"),false,"drop opens the shared module");
+    await evaluate("document.querySelector('[name=confirm_assignment]').checked=true;document.querySelector('[data-topology-assignment-form]').requestSubmit()"); await wait(200);
+    assert.equal(await evaluate("document.querySelector('[data-assignment-preview]').dataset.result"),"ok","confirmed association persists in the isolated fixture");
+    assert.equal(state.assigned,true);
+    state.failNext=true;
+    await evaluate(`(()=>{const card=document.querySelector('[data-topology-device="${retryMac}"]');const target=document.querySelector('[data-drop-port="26"]');const transfer=new DataTransfer();transfer.setData('text/plain','${retryMac}');card.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:transfer}));target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));document.querySelector('[name=confirm_assignment]').checked=true;document.querySelector('[data-topology-assignment-form]').requestSubmit();return true})()`);
     await wait(200);
-    assert.equal(await evaluate(`document.querySelector('[data-topology-device="${retryMac}"] [data-assignment-preview]').dataset.result`), "error", "storage failure is surfaced to the user");
-    const sensorResponse = await evaluate(`fetch('/test/assign',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({mac:'${retryMac}',port:30,role:'sensor',confirmed:true})}).then(r=>r.status)`);
-    assert.equal(sensorResponse, 409, "isolated server rejects sensor port");
-
-    await evaluate("document.querySelector('.topology-unassigned-drawer').open=false");
-    const screenshotData = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
+    assert.equal(await evaluate("document.querySelector('[data-assignment-preview]').dataset.result"),"error","storage failure is surfaced to the user");
+    const sensorResponse=await evaluate(`fetch('/test/assign',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({mac:'${retryMac}',port:30,role:'sensor',confirmed:true})}).then(r=>r.status)`);
+    assert.equal(sensorResponse,409,"isolated server rejects sensor port");
+    await evaluate("document.querySelector('.topology-unassigned-drawer').open=false");    const screenshotData = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
     fs.writeFileSync(detailScreenshot, Buffer.from(screenshotData.data, "base64"));
     assert.equal(cdp.exceptions.length, 0, `browser runtime exceptions: ${cdp.exceptions.join(" | ")}`);
     console.log(JSON.stringify({ status: "PASS", browser: version.Browser, fixture: "50 assigned + 2 unassigned synthetic devices", checks: ["radial separation", "typed compact icons", "LAN/Wi-Fi styles", "fit/zoom/pan", "fullscreen", "node drag/local persistence", "auto layout", "group detail 25 clients", "manual drop/confirm", "sensor guard", "storage error"], overviewScreenshot: screenshot, detailScreenshot }));

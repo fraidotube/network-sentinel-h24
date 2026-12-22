@@ -3,7 +3,7 @@
   <div><p class="eyebrow">RETE</p><h2>Topologia</h2><p class="muted">Mappa delle associazioni configurate. Lo stato ignoto non viene inferito.</p></div>
   <span class="count-chip">{{ nodes|length }} nodi · {{ links|length }} collegamenti</span>
 </section>
-{% if assignment_message %}<div class="alert {{ 'alert-success' if assignment_ok else 'alert-warning' }}" role="status">{{ assignment_message }}</div>{% endif %}
+{% if assignment_message %}<div class="alert {{ 'alert-success' if assignment_ok else 'alert-warning' }}" role="status" {% if assignment_ok %}data-temporary-status{% endif %}>{{ assignment_message }}</div>{% endif %}
 {% if rollback_message %}<div class="alert {{ 'alert-success' if rollback_ok else 'alert-warning' }}" role="status">{{ rollback_message }}</div>{% endif %}
 {% if readiness and readiness.topology %}<div class="topology-readiness-strip"><span class="state state-{{ 'up' if readiness.topology.complete else 'warning' }}">{{ 'Topologia completa' if readiness.topology.complete else 'Configurazione topologica incompleta' }}</span><span class="muted">La mappa non assegna dispositivi automaticamente.</span></div>{% endif %}
 
@@ -13,7 +13,7 @@
 <main class="topology-stage" aria-label="Mappa topologica interattiva">
   <div class="topology-toolbar">
     <div class="topology-legend" aria-label="Legenda collegamenti e stato">
-      <span><i class="topology-legend-line lan"></i> LAN</span><span><i class="topology-legend-line wifi"></i> Wi-Fi</span><span><i class="topology-legend-dot up"></i> Operativo</span><span><i class="topology-legend-dot down"></i> Non raggiungibile</span>
+      <span><i class="topology-legend-line lan"></i> LAN</span><span><i class="topology-legend-line wifi"></i> Wi-Fi</span><span><i class="topology-legend-line passive"></i> Segmento passivo</span><span><i class="topology-legend-dot up"></i> Operativo</span><span><i class="topology-legend-dot down"></i> Non raggiungibile</span><span><i class="topology-legend-dot pending"></i> In attesa</span><span><i class="topology-legend-dot unknown"></i> Non verificabile</span>
     </div>
     <div class="topology-actions" role="toolbar" aria-label="Controlli mappa">
       <button class="topology-control" type="button" data-topology-zoom="out" aria-label="Riduci zoom" title="Riduci zoom">−</button>
@@ -39,30 +39,28 @@
     {% else %}
     <div class="topology-unassigned-list">
       {% for device in unassigned_devices %}
-      <article class="topology-device-card" draggable="true" data-topology-device="{{ device.mac }}">
-        <span class="topology-device-mini-icon" aria-hidden="true">{{ (device.name[:1] or 'D')|upper }}</span>
+      <article class="topology-device-card" draggable="true" data-topology-device="{{ device.mac }}" data-device-type="{{ device.type or device.device_type or 'device' }}" data-device-name="{{ device.name }}">
+        <span class="topology-device-mini-icon" aria-hidden="true"></span>
         <span class="topology-device-mini-name">{{ device.name }}</span>
         <i class="topology-legend-dot {{ device.final_status }}" title="{{ device.final_status }}"></i>
-        <details class="topology-assignment-options">
-          <summary>Associa</summary>
-          <form method="post" action="/network/topology/assign" class="topology-assignment-form" data-assignment-form>
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="device_mac" value="{{ device.mac }}">
-            <label class="field-label">Collegamento<select class="select-input" name="attachment_type" required><option value="">Scegli tipo</option><option value="wired">LAN cablata</option><option value="wifi">Wi-Fi manuale</option><option value="passive">Segmento unmanaged</option><option value="infrastructure">Apparato</option></select></label>
-            <label class="field-label">Apparato<select class="select-input" name="parent_node_id" required><option value="">Scegli apparato</option>{% for node in nodes %}<option value="{{ node.id }}">{{ node.name or node.id }} · {{ node.type }}</option>{% endfor %}</select></label>
-            <label class="field-label">Porta <input class="text-input" type="number" min="1" max="256" name="parent_port" inputmode="numeric" placeholder="Solo LAN"></label>
-            <p class="topology-drop-preview" data-assignment-preview aria-live="polite">Scegli una destinazione sulla mappa o seleziona i campi.</p>
-            <label class="confirm-row"><input type="checkbox" name="confirm_assignment" required> Confermo l'associazione verificata.</label>
-            <button class="primary" type="submit">Salva</button>
-          </form>
-        </details>
+        <button class="topology-associate-button" type="button" data-association-open data-device-mac="{{ device.mac }}">Associa</button>
       </article>
       {% endfor %}
     </div>
+    <form method="post" action="/network/topology/assign" class="topology-assignment-module" data-topology-assignment-form hidden>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="device_mac">
+      <label class="field-label">Collegamento<select class="select-input" name="attachment_type" required><option value="">Scegli tipo</option><option value="wired">LAN cablata</option><option value="wifi">Wi-Fi manuale</option><option value="passive">Segmento unmanaged</option><option value="infrastructure">Apparato</option></select></label>
+      <label class="field-label">Apparato<select class="select-input" name="parent_node_id" required><option value="">Scegli apparato</option>{% for node in nodes %}<option value="{{ node.id }}">{{ node.name or node.id }} · {{ node.type }}</option>{% endfor %}</select></label>
+      <label class="field-label">Porta <input class="text-input" type="number" min="1" max="256" name="parent_port" inputmode="numeric" placeholder="Solo LAN"></label>
+      <p class="topology-drop-preview" data-assignment-preview aria-live="polite">Scegli una destinazione sulla mappa o seleziona i campi.</p>
+      <label class="confirm-row"><input type="checkbox" name="confirm_assignment" required> Confermo l'associazione verificata.</label>
+      <div class="topology-assignment-actions"><button class="secondary" type="button" data-assignment-cancel>Annulla</button><button class="primary" type="submit">Salva associazione</button></div>
+    </form>
     {% endif %}
   </details>
 </main>
 <script type="application/json" id="network-topology-data">{{ canvas_data|tojson }}</script>
-<script defer src="/static/topology.js?v=0.21.0-alpha1"></script>
+<script defer src="/static/topology.js?v=0.22.0-alpha1"></script>
 
 <details class="topology-data-drawer"><summary>Telemetria SNMP e configurazioni</summary>
   {% if metrics_available and metrics %}<div class="topology-summary-metrics"><span>Porte up <strong>{{ metrics.summary.ports_up if metrics.summary else '—' }}</strong></span><span>Porte down <strong>{{ metrics.summary.ports_down if metrics.summary else '—' }}</strong></span><span>Libere <strong>{{ metrics.summary.ports_free if metrics.summary else '—' }}</strong></span><span>Alert <strong>{{ metrics.summary.ports_alert if metrics.summary else '—' }}</strong></span></div>{% else %}<p class="muted">Telemetria SNMP non disponibile.</p>{% endif %}

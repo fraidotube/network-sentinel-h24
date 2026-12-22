@@ -1,4 +1,4 @@
-﻿# Changelog
+# Changelog
 
 ## V2 - 21/12/2026
 
@@ -79,3 +79,9 @@
 - Immagini: API `sha256:c30cf62e5b8e801b97b48f92e8a120a43b784c0554eba4a2b5eea142e8495eee`; Web `sha256:17ae607364384a627d92e92fccfd17d265ec899c3ba14a132bd7ebb7618fd348`.
 - Hash dei sorgenti e documentazione del delta: [TOPOLOGY_RELEASE_MANIFEST](docs/TOPOLOGY_RELEASE_MANIFEST.sha256).
 - Nessun auto-binding Wi-Fi/LAN: FDB non e' esposta dall'API e non e' validata la mappatura; il dato Reachability non identifica l'AP.
+
+## Web Panel 0.22.0-alpha1 — 22/12/2026
+- I gruppi LAN/Wi-Fi si espandono sulla mappa in client individuali radiali, selezionabili e spostabili; l'azione singola "Raggruppa client" ripristina il nodo aggregato.
+- Espansione contemporanea e posizioni dei singoli client persistono solo nel browser, senza scritture alle associazioni canoniche.
+- I dispositivi non assegnati restano in una griglia compatta; "Associa" apre il modulo condiviso a tutta larghezza con campi affiancati e annullamento/salvataggio.
+- Mantenute conferma, drag & drop e protezione porte. Chrome headed con fixture isolata fino a 50 client: PASS; deploy del solo Web Panel verificato con quattro health check HTTP 200, restart 0 e topologia canonica invariata.

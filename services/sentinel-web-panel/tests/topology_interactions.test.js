@@ -16,9 +16,12 @@ test("radial layout, auto-fit, fullscreen and independent position persistence a
   assert.doesNotMatch(source, /fetch\s*\(/, "graphic positions must not call topology APIs");
 });
 
-test("client groups expand in the detail panel and typed nodes expose compact icons", () => {
+test("client groups expand radially on the map and typed nodes expose compact icons", () => {
   assert.match(source, /function showGroup/);
-  assert.match(source, /Mostra client/);
+  assert.match(source, /Espandi client sulla mappa/);
+  assert.match(source, /Raggruppa client/);
+  assert.match(source, /function refreshVisibleGraph/);
+  assert.match(source, /function initializeExpandedPositions/);
   for (const kind of ["router", "switch", "access_point", "nas", "pc", "smartphone", "camera", "group"]) {
     assert.ok(source.includes(`topology-glyph-${kind}`) || source.includes(`return "${kind}"`), `icon ${kind}`);
   }
@@ -37,6 +40,10 @@ test("manual assignment drag/drop remains distinct from node movement", () => {
   assert.match(source, /addEventListener\("dragstart"/);
   assert.match(source, /addEventListener\("drop"/);
   assert.match(source, /setAssignmentTarget/);
-  assert.match(source, /confirm_assignment/);
+  assert.match(template, /confirm_assignment/);
   assert.match(source, /addEventListener\("pointerdown"/);
+  assert.equal((template.match(/data-topology-assignment-form/g) || []).length, 1);
+  assert.match(template, /data-association-open/);
+  assert.match(template, /data-assignment-cancel/);
+  assert.match(source, /data-temporary-status/);
 });

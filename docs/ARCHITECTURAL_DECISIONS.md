@@ -57,3 +57,8 @@ La provenienza e' metadato di configurazione, non prova del link fisico o dello 
 ## ADR-11 - Presentazione grafica topologia Web V2
 
 Il grafo Web riusa la topologia canonica API: layout, coordinate dei nodi e gruppi di client sono presentazione locale del browser, memorizzata in `localStorage` e separata da binding e link persistenti. Il layout automatico radiale non cambia dati backend; lo spostamento individuale non invia richieste di modifica. Le associazioni continuano a richiedere drag-and-drop, conferma e validazione API. Il raggruppamento riduce l'ingombro ma mantiene il dettaglio dei singoli client selezionabile. Nessun auto-binding e' stato introdotto.
+
+
+## ADR-12 - Espansione dei gruppi client sulla mappa
+
+I gruppi LAN/Wi-Fi si espandono in nodi individuali radiali nel canvas. Raggruppa client ripristina il nodo aggregato; piu' gruppi possono restare aperti. Coordinate ed espansione restano locali al browser, separate dai binding API. Associa apre un unico modulo condiviso sotto la griglia dei non assegnati; conferma, validazione e protezione porte restano invariate.

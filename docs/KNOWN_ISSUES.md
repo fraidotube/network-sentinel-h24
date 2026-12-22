@@ -67,3 +67,8 @@ La documentazione V1 gia' tracciata contiene nomi di apparati e, nella guida ins
 Il 22 dicembre 2026 sono attivi Sentinel API `7.1-alpha3` e Web Panel `0.21.0-alpha1`. Il Web e' stato ricostruito e ricreato da solo; API `sha256:c30cf62e5b8e801b97b48f92e8a120a43b784c0554eba4a2b5eea142e8495eee` e topologia canonica non sono cambiate. La readiness resta incompleta per le lacune configurative gia' note. Nessuna assegnazione reale e' stata modificata.
 
 Il codice conserva la topologia in Sentinel API, marca i binding legacy `unknown`, salva `manual` dopo conferma e rifiuta porte non `access` o occupate. Web 5/5, Node 4/4 e Chrome headed con fixture isolata da 50 client sono passati. Quattro health check Web hanno restituito HTTP 200/versione `0.21.0-alpha1`; API health/readiness/system-status/attention-summary/network-topology e asset JS HTTP 200. Hash topologia pre/post identico; Web e API running con restart zero, nessun errore recente nei log. FDB non e' esposta dall'API e il dato Reachability non identifica l'AP: nessun auto-binding.
+
+
+## Topologia Web 0.22.0-alpha1
+
+UI deployata e verificata: quattro health check HTTP 200, API essenziali HTTP 200, restart 0 e topologia canonica invariata. Nessun binding reale modificato.

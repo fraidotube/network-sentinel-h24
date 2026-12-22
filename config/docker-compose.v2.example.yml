@@ -325,7 +325,7 @@ services:
   sentinel-web-panel:
     build:
       context: ../services/sentinel-web-panel
-    image: network-sentinel-web-panel:v0.21.0-alpha1
+    image: network-sentinel-web-panel:v0.22.0-alpha1
     container_name: sentinel-web-panel
     restart: unless-stopped
     depends_on:

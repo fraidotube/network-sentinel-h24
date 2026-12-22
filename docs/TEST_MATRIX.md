@@ -35,3 +35,6 @@
 | G01 | Pubblicazione: diff, secret scan, riferimenti, commit/push | Deploy runtime validato; manifest SHA-256 e `git diff --check` verificati; review mirata del delta e degli artefatti superata | PASS release corrente |
 
 I casi con effetti reali vanno eseguiti solo su fixture/staging o con autorizzazione specifica e rollback. Un test di porta, VPN, notifica o restore puo' alterare il servizio; non usarlo come semplice controllo di lettura. Il difetto di lifecycle riportato nell'handoff richiede prima una fixture riproducibile, non una modifica diretta del database.
+
+
+| W04 | Gruppi client radiali simultanei, movimento e persistenza locale; singolo modulo associazione condiviso | Chrome headed 159, profilo temporaneo isolato, fixture 50 client + 2 non assegnati: espansione di due gruppi, separazione minima 112.04 unità, selezione, spostamento/persistenza dopo reload, raggruppamento selettivo e riapertura, modulo senza overflow interno, Annulla, drag/drop, conferma, errore storage e porta sensor protetta | PASS sintetico e runtime; quattro health check HTTP 200, topologia invariata e restart 0 |

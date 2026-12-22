@@ -58,7 +58,9 @@
     const from = String(link.from_node || "");
     const to = String(link.to_node || "");
     if (nodeById.has(from) && nodeById.has(to)) {
-      structuralEdges.push({ from, to, kind: "lan", enabled: link.enabled !== false, title: `${link.from_port ? `Porta ${link.from_port}` : ""}${link.to_port ? ` → porta ${link.to_port}` : ""}`.trim() });
+      const fromPort = Number(link.from_port); const toPort = Number(link.to_port);
+      const verifiedPorts = [Number.isInteger(fromPort) && fromPort > 0 ? `P${fromPort}` : "", Number.isInteger(toPort) && toPort > 0 ? `P${toPort}` : ""].filter(Boolean);
+      structuralEdges.push({ from, to, kind: "lan", enabled: link.enabled !== false, title: verifiedPorts.length ? `Porte ${verifiedPorts.join(" ↔ ")}` : "Collegamento configurato", label: verifiedPorts.join(" ↔ ") });
       incoming.add(to);
     }
   }
@@ -82,27 +84,49 @@
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(entry);
   }
-  const graphNodes = infra.map((node) => ({ id: String(node.id), kind: "infrastructure", node, level: infraLevel.get(String(node.id)) || 0 }));
-  const graphEdges = structuralEdges.slice();
+  const baseGraphNodes = infra.map((node) => ({ id: String(node.id), kind: "infrastructure", node, level: infraLevel.get(String(node.id)) || 0 }));
+  const baseGraphEdges = structuralEdges.slice();
+  const groupItems = new Map();
   for (const [key, children] of groups) {
     children.sort((a, b) => String(a.device.name || a.mac).localeCompare(String(b.device.name || b.mac), "it"));
     const parentLevel = infraLevel.get(children[0].parentId) || 0;
     if (children.length > 1) {
       const id = `group:${key}`;
-      graphNodes.push({ id, kind: "group", children, parentId: children[0].parentId, linkKind: children[0].kind, level: parentLevel + 1 });
-      graphEdges.push({ from: children[0].parentId, to: id, kind: children[0].kind, enabled: true, title: `${children.length} client` });
+      const item = { id, kind: "group", children, parentId: children[0].parentId, linkKind: children[0].kind, level: parentLevel + 1, key };
+      baseGraphNodes.push(item); groupItems.set(key, item);
+      baseGraphEdges.push({ from: children[0].parentId, to: id, kind: children[0].kind, enabled: true, title: `${children.length} client` });
     } else {
       for (const child of children) {
-        graphNodes.push({ ...child, kind: "device", level: parentLevel + 1 });
-        graphEdges.push({ from: child.parentId, to: child.id, kind: child.kind, enabled: true, title: child.kind === "wired" && child.port ? `Porta ${child.port}` : attachmentNames[child.kind] });
+        baseGraphNodes.push({ ...child, kind: "device", level: parentLevel + 1 });
+        const port = Number(child.port);
+        baseGraphEdges.push({ from: child.parentId, to: child.id, kind: child.kind, enabled: true, title: child.kind === "wired" && Number.isInteger(port) && port > 0 ? `Porta ${port}` : attachmentNames[child.kind], label: child.kind === "wired" && Number.isInteger(port) && port > 0 ? `Porta ${port}` : "" });
       }
     }
   }
-  const graphById = new Map(graphNodes.map((item) => [item.id, item]));
+  const knownNodeIds = new Set(baseGraphNodes.map((item) => item.id));
+  for (const group of groupItems.values()) for (const child of group.children) knownNodeIds.add(child.id);
+  let graphNodes = [];
+  let graphEdges = [];
+  function refreshVisibleGraph() {
+    graphNodes = baseGraphNodes.filter((item) => item.kind !== "group" || !expandedGroups.has(item.key));
+    graphEdges = baseGraphEdges.filter((edge) => {
+      const item = baseGraphNodes.find((node) => node.id === edge.to && node.kind === "group");
+      return !item || !expandedGroups.has(item.key);
+    });
+    for (const group of groupItems.values()) {
+      if (!expandedGroups.has(group.key)) continue;
+      for (const child of group.children) {
+        graphNodes.push({ ...child, kind: "device", level: group.level, parentId: group.parentId, linkKind: group.linkKind, groupKey: group.key });
+        const port = Number(child.port);
+        const label = child.kind === "wired" && Number.isInteger(port) && port > 0 ? `Porta ${port}` : "";
+        graphEdges.push({ from: child.parentId, to: child.id, kind: child.kind, enabled: true, title: label || attachmentNames[child.kind], label });
+      }
+    }
+  }
 
   function automaticLayout() {
     const rings = new Map();
-    for (const item of graphNodes) {
+    for (const item of baseGraphNodes) {
       if (!rings.has(item.level)) rings.set(item.level, []);
       rings.get(item.level).push(item);
     }
@@ -119,9 +143,11 @@
   }
   automaticLayout();
   for (const [id, point] of Object.entries(savedLayout.positions || {})) {
-    if (graphById.has(id) && Number.isFinite(point?.x) && Number.isFinite(point?.y)) positions.set(id, { x: point.x, y: point.y });
+    if (knownNodeIds.has(id) && Number.isFinite(point?.x) && Number.isFinite(point?.y)) positions.set(id, { x: point.x, y: point.y });
   }
-  for (const id of [...positions.keys()]) if (!graphById.has(id)) positions.delete(id);
+  for (const id of [...positions.keys()]) if (!knownNodeIds.has(id)) positions.delete(id);
+  refreshVisibleGraph();
+  initializeExpandedPositions();
 
   const ns = "http://www.w3.org/2000/svg";
   const makeSvg = (name, attrs = {}) => {
@@ -139,6 +165,32 @@
     try {
       localStorage.setItem(layoutKey, JSON.stringify({ version: 2, positions: Object.fromEntries(positions), expanded: [...expandedGroups] }));
     } catch { /* keep interaction usable when browser storage is unavailable */ }
+  }
+  function initializeExpandedPositions() {
+    const occupied = graphNodes.map((node) => positions.get(node.id)).filter(Boolean).map((point) => ({ ...point }));
+    const groupList = [...groupItems.values()];
+    for (const group of groupList) {
+      if (!expandedGroups.has(group.key)) continue;
+      const parent = positions.get(group.parentId) || { x: 0, y: 0 };
+      const parentAngle = Math.hypot(parent.x, parent.y) > 80 ? Math.atan2(parent.y, parent.x) : (Array.from(group.key).reduce((sum, char) => sum + char.charCodeAt(0), 0) % 360) * Math.PI / 180;
+      const sameParent = groupList.filter((item) => item.parentId === group.parentId);
+      const groupOffset = sameParent.indexOf(group) * (210 + Math.ceil(group.children.length / 10) * 145 + 150);
+      group.children.forEach((child, index) => {
+        if (positions.has(child.id)) return;
+        const ring = Math.floor(index / 10);
+        const ringIndex = index % 10;
+        const ringCount = Math.min(10, group.children.length - ring * 10);
+        const radius = 210 + ring * 145 + groupOffset;
+        const angle = parentAngle + (ringIndex * Math.PI * 2 / ringCount);
+        let candidate = { x: parent.x + Math.cos(angle) * radius, y: parent.y + Math.sin(angle) * radius };
+        for (let attempt = 0; attempt < 96 && occupied.some((point) => Math.hypot(point.x - candidate.x, point.y - candidate.y) < 112); attempt += 1) {
+          const turn = (attempt + 1) * 2.399963229728653;
+          const extraRadius = Math.floor((attempt + 1) / 16) * 48;
+          candidate = { x: parent.x + Math.cos(angle + turn) * (radius + extraRadius), y: parent.y + Math.sin(angle + turn) * (radius + extraRadius) };
+        }
+        positions.set(child.id, candidate); occupied.push(candidate);
+      });
+    }
   }
   function screenPoint(event) {
     const point = svg.createSVGPoint();
@@ -254,29 +306,26 @@
     const device = item.device;
     detailHeading(String(device.name || device.mac));
     detailFacts([["Stato dispositivo", statusLabel(device.final_status)], ["Associazione", attachmentNames[item.kind] || "Configurata"], ["Provenienza", sourceLabel(item.source)], ["Apparato padre", nodeById.get(item.parentId)?.name || item.parentId], ["Porta", item.port || "Non applicabile"], ["Identificativo", device.mac || item.mac]]);
+    const group = groupItems.get(item.groupKey || `${item.parentId}|${item.linkKind || item.kind}`);
+    if (group && expandedGroups.has(group.key)) {
+      const collapse = makeHtml("button", "Raggruppa client", "secondary topology-group-toggle");
+      collapse.type = "button"; collapse.addEventListener("click", () => toggleGroup(group)); details.append(collapse);
+    }
   }
   function showGroup(item) {
-    const key = `${item.parentId}|${item.linkKind}`;
-    const expanded = expandedGroups.has(key);
+    const expanded = expandedGroups.has(item.key);
     detailHeading(`${item.children.length} client · ${nodeById.get(item.parentId)?.name || "apparato"}`);
-    details.append(makeHtml("p", "I client sono raggruppati solo per ridurre l'ingombro grafico; il binding di ciascuno resta invariato."));
-    const toggle = makeHtml("button", expanded ? "Comprimi elenco" : "Mostra client", "secondary");
+    details.append(makeHtml("p", expanded ? "Client visibili singolarmente sulla mappa; associazioni invariate." : "Espandi i client sulla mappa senza modificare le associazioni."));
+    const toggle = makeHtml("button", expanded ? "Raggruppa client" : "Espandi client sulla mappa", "secondary topology-group-toggle");
     toggle.type = "button";
     toggle.addEventListener("click", () => toggleGroup(item));
     details.append(toggle);
-    if (expanded) {
-      const list = document.createElement("ul"); list.className = "topology-group-list";
-      for (const entry of item.children) {
-        const row = makeHtml("li", `${entry.device.name || entry.mac} · ${statusLabel(entry.device.final_status)} · ${sourceLabel(entry.source)}`);
-        row.dataset.icon = nodeIcon({ kind: "device", device: entry.device });
-        list.append(row);
-      }
-      details.append(list);
-    }
   }
   function selectItem(item, element) {
     svg.querySelectorAll(".topology-node.is-selected").forEach((node) => node.classList.remove("is-selected"));
     element.classList.add("is-selected");
+    const frame = svg.getBoundingClientRect(); const node = element.getBoundingClientRect();
+    details.dataset.side = node.left + node.width / 2 > frame.left + frame.width / 2 ? "left" : "right";
     if (item.kind === "group") showGroup(item);
     else if (item.kind === "device") showDevice(item);
     else showNode(item);
@@ -297,6 +346,10 @@
       path.append(makeSvg("title"));
       path.querySelector("title").textContent = edge.title || "Collegamento configurato";
       edgeLayer.append(path);
+      if (edge.label) {
+        const label = makeSvg("text", { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 7, class: "topology-edge-label", "text-anchor": "middle" });
+        label.textContent = edge.label; edgeLayer.append(label);
+      }
     }
   }
   function renderNodes() {
@@ -333,8 +386,10 @@
         const pointNow = screenPoint(event);
         const dx = pointNow.x - drag.start.x; const dy = pointNow.y - drag.start.y;
         if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+        const candidate = { x: drag.original.x + dx, y: drag.original.y + dy };
+        if (graphNodes.some((other) => other.id !== item.id && positions.has(other.id) && Math.hypot(positions.get(other.id).x - candidate.x, positions.get(other.id).y - candidate.y) < 112)) return;
         drag.moved = true;
-        positions.set(item.id, { x: drag.original.x + dx, y: drag.original.y + dy });
+        positions.set(item.id, candidate);
         group.setAttribute("transform", `translate(${drag.original.x + dx} ${drag.original.y + dy})`);
         renderEdges();
       });
@@ -351,7 +406,10 @@
   }
   function toggleGroup(item) {
     const key = `${item.parentId}|${item.linkKind}`;
-    if (expandedGroups.has(key)) expandedGroups.delete(key); else expandedGroups.add(key);
+    const opening = !expandedGroups.has(key);
+    if (opening) expandedGroups.add(key); else expandedGroups.delete(key);
+    refreshVisibleGraph(); initializeExpandedPositions(); renderNodes();
+    if (opening) fitGroup(item); else fitToView();
     persistLayout(); showGroup(item);
   }
   function currentViewBox() {
@@ -359,9 +417,8 @@
     return { x: values[0], y: values[1], width: values[2], height: values[3] };
   }
   function setViewBox(view) { svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.width} ${view.height}`); }
-  function fitToView() {
-    if (!positions.size) { setViewBox({ x: -500, y: -350, width: 1000, height: 700 }); return; }
-    const points = [...positions.values()];
+  function fitPoints(points) {
+    if (!points.length) { setViewBox({ x: -500, y: -350, width: 1000, height: 700 }); return; }
     const minX = Math.min(...points.map((point) => point.x)) - 100;
     const maxX = Math.max(...points.map((point) => point.x)) + 100;
     const minY = Math.min(...points.map((point) => point.y)) - 90;
@@ -372,6 +429,11 @@
     const centerX = (minX + maxX) / 2; const centerY = (minY + maxY) / 2;
     setViewBox({ x: centerX - width / 2, y: centerY - height / 2, width, height });
   }
+  function fitToView() { fitPoints(graphNodes.map((item) => positions.get(item.id)).filter(Boolean)); }
+  function fitGroup(group) {
+    const points = [positions.get(group.parentId), ...group.children.map((child) => positions.get(child.id))].filter(Boolean);
+    fitPoints(points);
+  }
   function zoomAt(event, factor) {
     const view = currentViewBox();
     const point = screenPoint(event);
@@ -381,7 +443,8 @@
     setViewBox({ x: point.x - rx * width, y: point.y - ry * height, width, height });
   }
   function autoLayout() {
-    automaticLayout(); persistLayout(); renderNodes(); fitToView();
+    for (const id of knownNodeIds) positions.delete(id);
+    automaticLayout(); refreshVisibleGraph(); initializeExpandedPositions(); persistLayout(); renderNodes(); fitToView();
   }
   renderNodes(); fitToView();
   document.querySelectorAll("[data-topology-zoom]").forEach((button) => button.addEventListener("click", () => {
@@ -412,6 +475,31 @@
 
   document.querySelectorAll("[data-topology-details-close]").forEach((button) => button.addEventListener("click", () => { details.hidden = true; svg.querySelectorAll(".topology-node.is-selected").forEach((node) => node.classList.remove("is-selected")); }));
   const cards = new Map(Array.from(document.querySelectorAll("[data-topology-device]")).map((card) => [safeMac(card.dataset.topologyDevice), card]));
+  const assignmentForm = document.querySelector("[data-topology-assignment-form]");
+  const assignmentDrawer = document.querySelector(".topology-unassigned-drawer");
+  for (const card of cards.values()) {
+    const icon = card.querySelector(".topology-device-mini-icon");
+    if (!icon) continue;
+    const type = card.dataset.deviceType || "device";
+    const device = { type, name: card.dataset.deviceName || card.querySelector(".topology-device-mini-name")?.textContent || "" };
+    const glyph = nodeIcon({ kind: "device", device });
+    const graphic = makeSvg("svg", { viewBox: "-24 -24 48 48", "aria-hidden": "true", focusable: "false" });
+    addIcon(graphic, glyph); icon.replaceChildren(graphic); icon.dataset.icon = glyph;
+  }
+  function openAssociation(mac) {
+    const card = cards.get(safeMac(mac));
+    if (!card || !assignmentForm) return;
+    assignmentForm.reset(); assignmentForm.elements.device_mac.value = safeMac(mac);
+    assignmentForm.hidden = false;
+    if (assignmentDrawer) assignmentDrawer.open = true;
+    assignmentForm.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    assignmentForm.elements.attachment_type.focus();
+  }
+  document.querySelectorAll("[data-association-open]").forEach((button) => button.addEventListener("click", () => openAssociation(button.dataset.deviceMac)));
+  document.querySelector("[data-assignment-cancel]")?.addEventListener("click", () => {
+    assignmentForm?.reset(); if (assignmentForm) assignmentForm.hidden = true;
+  });
+  document.querySelectorAll("[data-temporary-status]").forEach((message) => window.setTimeout(() => message.remove(), 5000));
   document.addEventListener("dragstart", (event) => {
     if (event.target.closest?.("form,button,input,select,label,summary")) return;
     const card = event.target.closest?.("[data-topology-device]");
@@ -421,13 +509,14 @@
   });
   document.addEventListener("dragend", (event) => event.target.closest?.("[data-topology-device]")?.classList.remove("topology-dragging"));
   function setAssignmentTarget(target, mac, kind, nodeId, portNumber = "") {
-    const card = cards.get(safeMac(mac)); const form = card?.querySelector("[data-assignment-form]");
-    if (!form) return;
+    const form = assignmentForm;
+    if (!cards.has(safeMac(mac)) || !form) return;
+    openAssociation(mac);
     form.elements.attachment_type.value = kind; form.elements.parent_node_id.value = nodeId; form.elements.parent_port.value = portNumber;
     const preview = form.querySelector("[data-assignment-preview]");
     if (preview) preview.textContent = `Associazione ${attachmentNames[kind]} selezionata su ${nodeById.get(nodeId)?.name || nodeId}${portNumber ? `, porta ${portNumber}` : ""}. Conferma prima di salvare.`;
-    card.closest("details")?.setAttribute("open", ""); card.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    form.elements.confirm_assignment.focus(); target.classList.add("topology-drop-complete");
+    assignmentDrawer?.setAttribute("open", ""); form.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    target.classList.add("topology-drop-complete");
     window.setTimeout(() => target.classList.remove("topology-drop-complete"), 1200);
   }
   document.addEventListener("dragover", (event) => {
