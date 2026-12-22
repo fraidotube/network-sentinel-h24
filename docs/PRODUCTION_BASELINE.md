@@ -1,6 +1,14 @@
 # Baseline V2 dei sorgenti di produzione
 
-## Stato runtime dopo il perfezionamento UI topologico — 22 dicembre 2026
+## Stato runtime dopo la semantica stati topologici Alpha9 — 22 dicembre 2026
+
+Web Panel `0.23.0-alpha9` ricreato da solo da Compose QNAP v2.29.1; quattro health check HTTPS consecutivi HTTP 200/versione Alpha9, container running/restart 0 e zero righe recenti ERROR/Traceback/CRITICAL. API `7.1-alpha6`, Event Monitor `2.0.0-alpha5`, Collector, Sensor e Reachability restano running/restart 0. Le API core-readiness, system-status, network-topology, network metrics, sentinel-host-status, security summary e attention-summary sono disponibili; `configuration_ready=true`, `topology.complete=true`, 4 nodi e 3 collegamenti. Nessuna associazione o configurazione fisica è stata cambiata.
+
+Fonti di stato runtime: router da Reachability; switch managed da oper_status SNMP della finestra API degli ultimi 10 minuti; switch unmanaged senza telemetria diretta rimane unknown; host Sentinel da runtime locale, con watchdog esterno separato; porta SPAN dall'oper_status SNMP. Snapshot Security ed EVE sono presenti, ma l'API non espone lo stato processo Suricata, quindi la UI non lo dichiara operativo. Configurazione SNMP `verified` non equivale a polling disponibile.
+
+Test del candidato: Web Python 12/12, Node 4/4, sintassi Python e runner CDP validi; Chrome 159 headed/CDP PASS su fixture sintetica da 50 client, con gruppi mixed/unknown, stati host/SNMP/SPAN e dettagli. Backup Alpha7 predeploy di Compose e immagine rollback verificati nel NAS, con hash; nessun backup DB necessario perché nessun dato/schema è stato modificato. Manifest aggiornato in [TOPOLOGY_RELEASE_MANIFEST](TOPOLOGY_RELEASE_MANIFEST.sha256). Il runner Chrome usa profilo `--user-data-dir` temporaneo e apre direttamente la fixture; eseguirlo fuori sandbox per il blocco di risposta CDP osservato nel sandbox.
+
+## Snapshot Alpha6 precedente — superato
 
 Web Panel `0.23.0-alpha6` è stato ricostruito e ricreato da solo. Quattro controlli consecutivi `/health` hanno restituito `200` e la versione Alpha6; l'asset topologia servito contiene il filtro Wi-Fi e l'aggregazione stati. Il container è running con restart count zero e nessuna riga recente ERROR/Traceback/CRITICAL. API `7.1-alpha6` ed Event Monitor `2.0.0-alpha5` non sono stati ricreati.
 

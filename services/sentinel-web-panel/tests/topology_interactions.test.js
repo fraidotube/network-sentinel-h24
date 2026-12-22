@@ -41,6 +41,9 @@ test("map uses LAN/Wi-Fi line styles, dotted dark surface and compact assignment
   assert.match(source, /child\.kind === "wifi" && normalizeStatus\(child\.device\.final_status\) === "down"/);
   assert.match(style, /topology-unassigned-drawer\[data-empty="true"\]\{display:none\}/);
   assert.match(style, /topology-status-unknown\{fill:#8998ab\}/);
+  assert.match(style, /topology-legend-dot\.snmp_available[^}]*background:#54d39a/);
+  assert.match(style, /topology-legend-dot\.mixed[^}]*background:#e8bc5b/);
+  assert.match(style, /topology-legend-dot\.runtime_up[^}]*background:#54d39a/);
 });
 
 test("manual assignment drag/drop remains distinct from node movement", () => {

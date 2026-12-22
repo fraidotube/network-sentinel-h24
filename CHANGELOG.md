@@ -1,5 +1,19 @@
 # Changelog
 
+## Interactive Network Topology - semantica stati Alpha9 validata 22/12/2026
+
+- Web Panel `0.23.0-alpha9`: legenda coerente con gli stati runtime; evidenza SNMP e runtime locale distinguibili, stato misto amber e stato sconosciuto grigio. Nessuno stato viene dedotto da telemetria assente o obsoleta.
+- Test Web Python 12/12, Node 4/4 e Chrome headed/CDP su fixture sintetica da 50 client PASS. Deploy SAFE del solo Web Panel; health HTTPS 200/Alpha9, container running/restart 0.
+- Readiness e topologia invariate; nessuna associazione reale, configurazione fisica o altro container modificato.
+
+## Interactive Network Topology — semantica stati Alpha8 validata 22/12/2026
+
+- Web Panel `0.23.0-alpha8` distingue Reachability, evidenza SNMP recente, runtime locale Sentinel, heartbeat esterno, stati misti e stati sconosciuti. Lo switch unmanaged resta non verificabile senza telemetria diretta.
+- I gruppi mostrano online/offline e gli altri stati; SPAN mostra separatamente l'oper stato della porta e il riepilogo Collector. Lo stato runtime Suricata resta non verificabile perché l'API esistente non lo espone; la Reachability dell'endpoint NIC non viene usata.
+- Test: Web Python 12/12, Node 4/4; Chrome 159 headed/CDP PASS su fixture sintetica da 50 client, inclusi stati gruppi, host, SNMP, SPAN e dettagli. Nessuna associazione reale modificata.
+- Deploy SAFE del solo Web Panel: quattro health check HTTPS 200/Alpha8, restart 0, log senza ERROR/CRITICAL/Traceback; API e topologia invariati, readiness completa. Backup privato Compose/immagine Alpha7 e rollback verificato.
+- CDP: runner storico, Chrome headed con `--user-data-dir` temporaneo e URL fixture diretto. Nel sandbox il WebSocket si connette ma i comandi CDP non ricevono risposta; avviare il test fuori sandbox e non collegarsi al profilo personale.
+
 ## Interactive Network Topology UI — deploy Alpha6 validato 22/12/2026
 
 - Web Panel `0.23.0-alpha6`: altezza mappa dinamica; hint assoluto escluso dalla griglia per non riservare una riga vuota. Drawer compatto/assente se vuoto; filtro persistente per soli Wi-Fi offline, contatori e gruppi riflettono i client visibili, ma il pallino gruppo aggrega tutti i client reali.

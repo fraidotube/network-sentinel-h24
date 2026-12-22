@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
@@ -66,7 +67,40 @@ class NetworkTopologyViewTests(unittest.TestCase):
         node = payload["topology"]["nodes"][0]
         self.assertIsNone(node["device_status"])
         self.assertEqual("verified", node["snmp_status"])
-        self.assertEqual("Dati porte presenti", node["telemetry_status"])
+        self.assertEqual("Stato SNMP osservato negli ultimi 10 minuti", node["telemetry_status"])
+
+    def test_canvas_payload_uses_recent_snmp_and_separates_host_and_sensor_sources(self):
+        now = web.datetime.now(web.timezone.utc).isoformat()
+        payload = web.topology_canvas_payload(
+            {"nodes": [
+                {"id": "switch", "type": "switch", "snmp_status": "verified"},
+                {"id": "unmanaged", "type": "unmanaged_switch", "physical_ports": 5},
+                {"id": "host", "type": "sentinel_host"},
+            ], "links": [], "port_assignments": [
+                {"node_id": "switch", "port": 8, "role": "sensor", "sensor_target_device_id": "02:00:00:00:00:35", "sensor_host_node_id": "host"}
+            ]},
+            [], {"ports": [{"node_id": "switch", "port_number": 1, "oper_status": 1}, {"node_id": "switch", "port_number": 8, "oper_status": 2}]},
+            {"updated_at": now, "runtime": {"state": "up"}, "external_watchdog": {"state": "down", "source": "watchdog fixture"}},
+            {"available": True, "generated_at": now, "sensor": {"eve_present": True, "stats": {"kernel_packets": 42}}},
+        )
+        nodes = {item["id"]: item for item in payload["topology"]["nodes"]}
+        self.assertTrue(nodes["switch"]["snmp_observed"])
+        self.assertEqual("Stato SNMP osservato negli ultimi 10 minuti", nodes["switch"]["telemetry_status"])
+        self.assertEqual("up", nodes["host"]["host_local_status"])
+        self.assertEqual("down", nodes["host"]["host_external_status"])
+        self.assertFalse(nodes["unmanaged"]["snmp_observed"])
+        self.assertIsNone(nodes["unmanaged"]["device_status"])
+        self.assertTrue(payload["security_sensor"]["snapshot_available"])
+        self.assertTrue(payload["security_sensor"]["eve_present"])
+        self.assertTrue(payload["security_sensor"]["last_stats_available"])
+
+    def test_stale_host_status_is_not_shown_as_current(self):
+        stale = (web.datetime.now(web.timezone.utc) - timedelta(minutes=5)).isoformat()
+        payload = web.topology_canvas_payload(
+            {"nodes": [{"id": "host", "type": "sentinel_host"}], "links": [], "port_assignments": []},
+            [], {"ports": []}, {"updated_at": stale, "runtime": {"state": "up"}}, None,
+        )
+        self.assertEqual("unknown", payload["topology"]["nodes"][0]["host_local_status"])
 
     def test_topology_page_renders_interactive_and_confirmed_controls(self):
         context = {
@@ -86,7 +120,7 @@ class NetworkTopologyViewTests(unittest.TestCase):
         self.assertIn("network-topology-canvas", html)
         self.assertIn("draggable=\"true\"", html)
         self.assertIn("confirm_assignment", html)
-        self.assertIn("topology.js?v=0.23.0-alpha6", html)
+        self.assertIn("topology.js?v=0.23.0-alpha9", html)
         self.assertEqual(html.count("data-topology-assignment-form"), 1)
         self.assertIn("data-assignment-cancel", html)
         self.assertIn("data-topology-auto-layout", html)

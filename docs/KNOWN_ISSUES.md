@@ -2,7 +2,9 @@
 
 ## Topologia fisica e indipendenza del core — validata runtime
 
-Web Panel `0.23.0-alpha6`, API `7.1-alpha6` ed Event Monitor `2.0.0-alpha5` attivi; solo il Web è stato ricreato. Quattro health check Alpha6, restart 0 e zero righe recenti ERROR/Traceback/CRITICAL. Readiness completa, topologia runtime 4 nodi/3 collegamenti; porte unmanaged dichiarative, associazione passiva porta 5 e SPAN separato invariati. Il gate Chrome headed/CDP completo, compreso responsive e filtro/recovery, è passato fuori sandbox. Nessun Android o core modificato.
+Web Panel `0.23.0-alpha9`, API `7.1-alpha6` ed Event Monitor `2.0.0-alpha5` attivi; solo il Web è stato ricreato. Quattro health check HTTPS Alpha9, restart 0 e zero righe recenti ERROR/Traceback/CRITICAL. Readiness completa, topologia runtime 4 nodi/3 collegamenti; porte unmanaged dichiarative, associazione passiva porta 5 e SPAN separato invariati. Chrome headed/CDP, test Python 12/12 e Node 4/4 PASS. Nessun Android o core modificato.
+
+Stati: router letto da Reachability; switch managed con 8 righe SNMP nella finestra dei 10 minuti; switch unmanaged grigio senza fonte diretta; host Sentinel da runtime locale, watchdog esterno separato; porta SPAN con oper_status SNMP `1`. L'API Security restituisce snapshot/EVE, ma non espone lo stato processo Suricata: marker sensore sconosciuto intenzionale. La configurazione SNMP verificata non è interpretata come disponibilità.
 
 Nota test runner: il processo Node dentro sandbox completava l'handshake WebSocket ma CDP non restituiva `Page.enable`; lo stesso test fuori sandbox ha completato le interazioni. Il runner usa il metodo storico con fixture caricata direttamente. Nessuna sessione personale Chrome/Edge terminata.
 

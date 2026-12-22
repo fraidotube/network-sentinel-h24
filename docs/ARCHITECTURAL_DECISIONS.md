@@ -68,3 +68,7 @@ Il grafo Web riusa la topologia canonica API: layout, coordinate dei nodi e grup
 ## ADR-12 - Espansione dei gruppi client sulla mappa
 
 I gruppi LAN/Wi-Fi si espandono in nodi individuali radiali nel canvas. Raggruppa client ripristina il nodo aggregato; piu' gruppi possono restare aperti. Coordinate ed espansione restano locali al browser, separate dai binding API. Associa apre un unico modulo condiviso sotto la griglia dei non assegnati; conferma, validazione e protezione porte restano invariate.
+
+## ADR-14 — Fonti e semantica degli stati topologici
+
+Reachability resta la fonte di raggiungibilita' dei dispositivi solo quando fornisce uno stato esplicito. Un managed switch puo' mostrare `SNMP osservato` se l'API di metriche restituisce un oper_status acquisito nella finestra dei 10 minuti; configurazione SNMP `verified` da sola non indica disponibilita'. Dato assente o fuori finestra resta sconosciuto, non down. Lo switch unmanaged non eredita lo stato dei client. Sentinel Host usa il runtime locale restituito da `sentinel-host-status`; il watchdog esterno e' mostrato separatamente e non autocertifica il runtime interno. Per SPAN, l'oper_status SNMP della porta descrive il link configurato, mentre lo stato del processo Suricata resta sconosciuto finche' un'API esistente non lo espone; snapshot/EVE sono telemetria e non prova di processo attivo. I gruppi distinguono `mixed` da `unknown` e riportano conteggi per stato. Nessuno di questi campi modifica topologia canonica, readiness, discovery o lifecycle.

@@ -18,20 +18,28 @@
   const deviceByMac = new Map(devices.filter((item) => item?.mac).map((item) => [String(item.mac).toUpperCase(), item]));
   const layoutKey = "sentinel.network-topology.layout.v2";
   const wifiFilterKey = "sentinel.network-topology.hide-offline-wifi.v1";
-  const statusNames = { up: "Raggiungibile", online: "Raggiungibile", down: "Non raggiungibile", offline: "Non raggiungibile", pending: "In attesa", power_saving: "Risparmio energetico", snmp_available: "SNMP disponibile", snmp_unavailable: "SNMP non disponibile", unknown: "Non verificabile" };
+  const statusNames = { up: "Raggiungibile", online: "Raggiungibile", down: "Non raggiungibile", offline: "Non raggiungibile", pending: "In attesa", power_saving: "Risparmio energetico", snmp_available: "SNMP osservato di recente", snmp_unavailable: "SNMP non disponibile", mixed: "Stato misto/parziale", runtime_up: "Runtime locale attivo", runtime_down: "Runtime locale non operativo", runtime_partial: "Runtime locale parziale", grace: "Heartbeat esterno in ritardo", new: "Heartbeat esterno mai confermato", paused: "Heartbeat esterno in pausa", unknown: "Non verificabile" };
   const typeNames = { sentinel_host: "Host Sentinel", router: "Router", switch: "Switch", unmanaged_switch: "Switch unmanaged", access_point: "Access point", nas: "NAS", pc: "Computer", smartphone: "Smartphone", camera: "Telecamera", device: "Dispositivo" };
   const attachmentNames = { wired: "LAN", wifi: "Wi-Fi", passive: "Segmento unmanaged", sensor: "Collegamento SPAN passivo", infrastructure: "Binding infrastrutturale", none: "Non assegnato" };
   const sourceNames = { automatic: "Automatica", manual: "Manuale confermata", suggested: "Suggerita", unknown: "Origine sconosciuta" };
   const normalizeStatus = (value) => {
     const raw = String(value || "unknown").trim().toLowerCase().replace(/[ -]+/g, "_");
-    return ({ online: "up", healthy: "up", ok: "up", operational: "up", offline: "down", unreachable: "down", failed: "down", error: "down", disabled: "unknown", unavailable: "unknown", not_available: "unknown", no_data: "unknown", stale: "unknown", unknown: "unknown" })[raw] || (["up", "down", "pending", "power_saving"].includes(raw) ? raw : "unknown");
+    return ({ online: "up", healthy: "up", ok: "up", operational: "up", offline: "down", unreachable: "down", failed: "down", error: "down", critical: "down", warning: "mixed", degraded: "mixed", disabled: "unknown", unavailable: "unknown", not_available: "unknown", no_data: "unknown", stale: "unknown", unknown: "unknown" })[raw] || (["up", "down", "pending", "power_saving", "mixed"].includes(raw) ? raw : "unknown");
   };
-  const statusKey = (value) => ["snmp_available", "snmp_unavailable"].includes(String(value)) ? String(value) : normalizeStatus(value);
+  const statusKey = (value) => ["snmp_available", "snmp_unavailable", "runtime_up", "runtime_down", "runtime_partial"].includes(String(value)) ? String(value) : normalizeStatus(value);
   const infrastructureStatus = (node) => {
-    if (node.device_status) return normalizeStatus(node.device_status);
+    if (node.type === "sentinel_host") {
+      const local = normalizeStatus(node.host_local_status);
+      return local === "up" ? "runtime_up" : local === "down" ? "runtime_down" : local === "mixed" ? "runtime_partial" : "unknown";
+    }
+    if (node.type === "unmanaged_switch") return "unknown";
+    const reachability = normalizeStatus(node.device_status);
+    if (["up", "down"].includes(reachability)) return reachability;
+    if (node.type === "switch" && node.snmp_observed === true) return "snmp_available";
+    if (node.device_status) return reachability;
     return "unknown";
   };
-  const statusLabel = (value) => statusNames[statusKey(value)] || statusNames.unknown;
+  const statusLabel = (value) => statusNames[String(value || "").trim().toLowerCase().replace(/[ -]+/g, "_")] || statusNames[statusKey(value)] || statusNames.unknown;
   const sourceLabel = (value) => sourceNames[value] || sourceNames.unknown;
   const safeMac = (value) => String(value || "").toUpperCase();
   const attachmentPortLabel = (kind, value) => {
@@ -120,7 +128,7 @@
       baseGraphEdges.push({ from: children[0].parentId, to: id, kind: children[0].kind, enabled: true, title: `${children.length} client` });
     } else {
       for (const child of children) {
-        baseGraphNodes.push({ ...child, kind: "device", level: parentLevel + 1 });
+        baseGraphNodes.push({ ...child, kind: "device", linkKind: child.kind, level: parentLevel + 1 });
         const label = attachmentPortLabel(child.kind, child.port);
         baseGraphEdges.push({ from: child.parentId, to: child.id, kind: child.kind, enabled: true, title: label || attachmentNames[child.kind], label });
       }
@@ -300,7 +308,17 @@
     const node = item.node;
     detailHeading(String(node.name || node.id));
     const snmpConfig = node.snmp_status === "verified" ? "Configurazione verificata" : node.snmp_status === "not_verified" ? "Configurazione non verificata" : node.snmp_status || "Non dichiarato";
-    detailFacts([["Tipo", typeNames[node.type] || node.type || "Apparato"], ["Reachability", node.device_status ? statusLabel(node.device_status) : "Non disponibile per questo apparato"], ["Configurazione SNMP", snmpConfig], ["Telemetria porte", node.telemetry_status || "Non disponibile"], ["Modello", node.model || "Non specificato"], ["Posizione", node.location || "Non specificata"], ["Provenienza binding", sourceLabel(node.binding_source)], ["Porte dichiarate", node.ports ?? "Non specificate"]]);
+    const facts = [["Tipo", typeNames[node.type] || node.type || "Apparato"]];
+    if (node.type === "sentinel_host") {
+      const local = normalizeStatus(node.host_local_status);
+      const localLabel = local === "up" ? statusNames.runtime_up : local === "down" ? statusNames.runtime_down : local === "mixed" ? statusNames.runtime_partial : statusNames.unknown;
+      facts.push(["Stato locale Sentinel", localLabel], ["Verifica esterna", `${statusLabel(node.host_external_status)} · ${node.host_external_source || "watchdog"}`]);
+    } else {
+      facts.push(["Reachability", node.device_status ? statusLabel(node.device_status) : "Non disponibile per questo apparato"]);
+    }
+    if (node.type === "switch") facts.push(["Stato SNMP operativo", node.snmp_observed ? statusLabel("snmp_available") : "Nessuna osservazione recente; stato non verificabile"]);
+    facts.push(["Configurazione SNMP", snmpConfig], ["Telemetria porte", node.telemetry_status || "Non disponibile"], ["Modello", node.model || "Non specificato"], ["Posizione", node.location || "Non specificata"], ["Provenienza binding", sourceLabel(node.binding_source)], ["Porte dichiarate", node.ports ?? "Non specificate"]);
+    detailFacts(facts);
     const configured = portAssignments.filter((assignment) => String(assignment.node_id) === String(node.id));
     const observed = ports.filter((port) => String(port.node_id) === String(node.id));
     if (configured.length || observed.length || Number(node.ports) > 0) {
@@ -353,8 +371,19 @@
   }
   function showDevice(item) {
     const device = item.device;
+    const attachmentType = item.linkKind || device.attachment_type || item.kind;
     detailHeading(String(device.name || device.mac));
-    detailFacts([["Stato dispositivo", statusLabel(device.final_status)], ["Associazione", attachmentNames[item.kind] || "Configurata"], ["Provenienza", sourceLabel(item.source)], ["Apparato padre", nodeById.get(item.parentId)?.name || item.parentId], ["Porta", item.port || "Non applicabile"], ["Identificativo", device.mac || item.mac]]);
+    const facts = attachmentType === "sensor" || device.is_security_sensor_endpoint
+      ? [["Endpoint NIC", "Rappresentato per la configurazione SPAN; Reachability non usata come stato del sensore"], ["Associazione", attachmentNames.sensor], ["Apparato padre", nodeById.get(item.parentId)?.name || item.parentId], ["Porta", item.port || "Non applicabile"], ["Identificativo", device.mac || item.mac]]
+      : [["Stato dispositivo", statusLabel(device.final_status)], ["Associazione", attachmentNames[attachmentType] || "Configurata"], ["Provenienza", sourceLabel(item.source)], ["Apparato padre", nodeById.get(item.parentId)?.name || item.parentId], ["Porta", item.port || "Non applicabile"], ["Identificativo", device.mac || item.mac]];
+    if (attachmentType === "sensor" || device.is_security_sensor_endpoint) {
+      const sensorPort = portAssignments.find((assignment) => safeMac(assignment.sensor_target_device_id) === safeMac(device.mac));
+      const physical = sensorPort && ports.find((port) => String(port.node_id) === String(sensorPort.node_id) && Number(port.port_number) === Number(sensorPort.port));
+      const linkStatus = physical?.oper_status === 1 ? "Link SPAN fisico up (SNMP)" : physical?.oper_status === 2 ? "Link SPAN fisico down (SNMP)" : "Link SPAN fisico non verificabile";
+      const sensor = data.security_sensor || {};
+      facts.push(["Link fisico SPAN", linkStatus], ["Stato runtime Suricata", "Non esposto dalle fonti disponibili; non dedotto dal link o dalla reachability NIC"], ["Snapshot Collector", sensor.snapshot_available ? `Disponibile · EVE ${sensor.eve_present ? "presente" : "non rilevato"} · ${sensor.last_stats_available ? "statistiche presenti" : "statistiche non disponibili"}` : "Non disponibile"]);
+    }
+    detailFacts(facts);
     const group = groupItems.get(item.groupKey || `${item.parentId}|${item.linkKind || item.kind}`);
     if (group && expandedGroups.has(group.key)) {
       const collapse = makeHtml("button", "Raggruppa client", "secondary topology-group-toggle");
@@ -365,6 +394,10 @@
     const expanded = expandedGroups.has(item.key);
     detailHeading(`${item.children.length} client · ${nodeById.get(item.parentId)?.name || "apparato"}`);
     details.append(makeHtml("p", expanded ? "Client visibili singolarmente sulla mappa; associazioni invariate." : "Espandi i client sulla mappa senza modificare le associazioni."));
+    const states = item.children.map((child) => normalizeStatus(child.device.final_status));
+    const counts = new Map();
+    for (const state of states) counts.set(state, (counts.get(state) || 0) + 1);
+    detailFacts([["Online", counts.get("up") || 0], ["Offline", counts.get("down") || 0], ...["pending", "power_saving", "unknown", "mixed"].filter((state) => counts.has(state)).map((state) => [statusLabel(state), counts.get(state)])]);
     const toggle = makeHtml("button", expanded ? "Raggruppa client" : "Espandi client sulla mappa", "secondary topology-group-toggle");
     toggle.type = "button";
     toggle.addEventListener("click", () => toggleGroup(item));
@@ -409,7 +442,7 @@
       const point = positions.get(item.id);
       if (!point) continue;
       const label = item.kind === "infrastructure" ? String(item.node.name || item.node.id) : item.kind === "group" ? `${item.children.length} client` : String(item.device.name || item.mac);
-      const status = item.kind === "infrastructure" ? infrastructureStatus(item.node) : item.kind === "group" ? aggregateGroupStatus(groupItems.get(item.key)?.children || item.children) : item.device.final_status;
+      const status = item.kind === "infrastructure" ? infrastructureStatus(item.node) : item.kind === "group" ? aggregateGroupStatus(groupItems.get(item.key)?.children || item.children) : item.device.is_security_sensor_endpoint ? "unknown" : item.device.final_status;
       const icon = nodeIcon(item);
       const group = makeSvg("g", { transform: `translate(${point.x} ${point.y})`, class: `topology-node topology-node-${item.kind}`, tabindex: 0, role: "button", "aria-label": `${label}, ${statusLabel(status)}`, "data-node-id": item.id, "data-icon": icon });
       const halo = makeSvg("circle", { cx: 0, cy: 0, r: item.kind === "group" ? 33 : 29, class: "topology-node-halo" }); group.append(halo);
@@ -465,7 +498,8 @@
   }
   function aggregateGroupStatus(children) {
     const states = children.map((child) => normalizeStatus(child.device.final_status));
-    return states.length && states.every((state) => state === states[0]) ? states[0] : "unknown";
+    if (!states.length) return "unknown";
+    return new Set(states).size === 1 ? states[0] : "mixed";
   }
   function toggleGroup(item) {
     const key = `${item.parentId}|${item.linkKind}`;

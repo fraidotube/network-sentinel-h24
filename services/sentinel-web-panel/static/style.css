@@ -71,5 +71,8 @@ a.row-link{color:inherit;text-decoration:none}a.row-link:hover{text-decoration:u
 .topology-filter-control input{accent-color:#55a9ff}
 .topology-visible-count{color:#93a9c5;font-size:10px;white-space:nowrap}
 .topology-status-snmp_available{fill:#63b7f2}.topology-status-snmp_unavailable{fill:#e8bc5b}
+.topology-status-mixed{fill:#e8bc5b}
+.topology-status-runtime_up{fill:#54d39a}.topology-status-runtime_down{fill:#ef727b}.topology-status-runtime_partial{fill:#e8bc5b}
+.topology-legend-dot.snmp_available,.topology-legend-dot.runtime_up{background:#54d39a}.topology-legend-dot.snmp_unavailable,.topology-legend-dot.mixed,.topology-legend-dot.runtime_partial{background:#e8bc5b}.topology-legend-dot.runtime_down{background:#ef727b}
 @media(max-width:850px){.topology-stage{grid-template-rows:auto minmax(460px,calc(100vh - 245px)) auto;min-height:0}}
 @media(max-width:540px){.topology-stage{grid-template-rows:auto minmax(430px,65vh) auto}}

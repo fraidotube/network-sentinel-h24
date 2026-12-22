@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 SERVICE_NAME = "sentinel-web-panel"
-VERSION = "0.23.0-alpha6"
+VERSION = "0.23.0-alpha9"
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("WEB_DATA_DIR", "/data")).resolve()
 DB_PATH = DATA_DIR / "web_panel.db"
@@ -733,7 +733,7 @@ async def network_page(request: Request, rollback: str = "", assignment: str = "
     session = require_page_session(request)
     if isinstance(session, RedirectResponse):
         return session
-    topology_r, metrics_r, summary_r, attention_r, readiness_r, history_r, devices_r = await _gather(
+    topology_r, metrics_r, summary_r, attention_r, readiness_r, history_r, devices_r, host_r, security_r = await _gather(
         ("/api/v1/network-topology", True),
         ("/api/v1/metrics/network?range=6h", True),
         ("/api/v1/summary", True),
@@ -741,6 +741,8 @@ async def network_page(request: Request, rollback: str = "", assignment: str = "
         ("/api/v1/core-readiness", True),
         ("/api/v1/network-topology/history", True),
         ("/api/v1/devices", True),
+        ("/api/v1/sentinel-host-status", True),
+        ("/api/v1/security/summary", True),
     )
     topology = topology_r.get("data") if topology_r.get("available") and isinstance(topology_r.get("data"), dict) else None
     metrics = metrics_r.get("data") if metrics_r.get("available") and isinstance(metrics_r.get("data"), dict) else None
@@ -749,6 +751,8 @@ async def network_page(request: Request, rollback: str = "", assignment: str = "
     readiness = readiness_r.get("data") if isinstance(readiness_r.get("data"), dict) else None
     history = history_r.get("data") if history_r.get("available") and isinstance(history_r.get("data"), list) else []
     devices_raw = devices_r.get("data") if devices_r.get("available") and isinstance(devices_r.get("data"), list) else []
+    host_status = host_r.get("data") if host_r.get("available") and isinstance(host_r.get("data"), dict) else None
+    security_status = security_r.get("data") if security_r.get("available") and isinstance(security_r.get("data"), dict) else None
     devices = topology_device_views(devices_raw)
     unassigned_devices = [item for item in devices if item["attachment_type"] == "none" and not item.get("is_security_sensor_endpoint")]
     mode = visual_mode(summary, attention)
@@ -772,7 +776,7 @@ async def network_page(request: Request, rollback: str = "", assignment: str = "
             "unassigned": len(unassigned_devices),
             "sensors": sum(1 for item in devices if item.get("is_security_sensor_endpoint")),
         },
-        canvas_data=topology_canvas_payload(topology, devices, metrics),
+        canvas_data=topology_canvas_payload(topology, devices, metrics, host_status, security_status),
         assignment_message={"saved": "Associazione manuale salvata.", "already_assigned": "Il dispositivo risulta già associato; nessun collegamento è stato sovrascritto.", "invalid": "Associazione non valida: controlla apparato e porta.", "failed": "L’API non ha confermato il salvataggio."}.get(assignment),
         assignment_ok=assignment == "saved",
         rollback_message={"success": "Versione topologia ripristinata.", "failed": "Ripristino non completato.", "confirmation_required": "Conferma di ripristino non valida."}.get(rollback),
@@ -942,7 +946,7 @@ def topology_device_views(devices_raw: Any) -> list[dict[str, Any]]:
     return views
 
 
-def topology_canvas_payload(topology: Any, devices: list[dict[str, Any]], metrics: Any) -> dict[str, Any]:
+def topology_canvas_payload(topology: Any, devices: list[dict[str, Any]], metrics: Any, host_status: Any = None, security_status: Any = None) -> dict[str, Any]:
     raw = topology if isinstance(topology, dict) else {}
     node_fields = ("id", "name", "type", "model", "location", "enabled", "monitor", "monitoring_mode", "snmp_status", "ports", "physical_ports", "physical_port_labels", "binding_source")
     link_fields = ("id", "from_node", "from_port", "to_node", "to_port", "enabled")
@@ -954,13 +958,45 @@ def topology_canvas_payload(topology: Any, devices: list[dict[str, Any]], metric
         for item in devices if item.get("attachment_type") == "infrastructure"
     }
     raw_ports = metrics.get("ports", []) if isinstance(metrics, dict) else []
+    host = host_status if isinstance(host_status, dict) else {}
+    host_runtime = host.get("runtime") if isinstance(host.get("runtime"), dict) else {}
+    watchdog = host.get("external_watchdog") if isinstance(host.get("external_watchdog"), dict) else {}
+    host_local_status = str(host_runtime.get("state") or "unknown").lower()
+    host_updated_at = host.get("updated_at")
+    if host_local_status in {"up", "down"} and host_updated_at:
+        try:
+            observed = datetime.fromisoformat(str(host_updated_at))
+            if observed.tzinfo is None:
+                observed = observed.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - observed.astimezone(timezone.utc)).total_seconds() > 180:
+                host_local_status = "unknown"
+        except (TypeError, ValueError):
+            host_local_status = "unknown"
+    else:
+        host_local_status = "unknown"
+    security = security_status if isinstance(security_status, dict) else {}
+    security_sensor = security.get("sensor") if isinstance(security.get("sensor"), dict) else {}
     for item in raw.get("nodes", []):
         if not isinstance(item, dict):
             continue
         node = {key: item.get(key) for key in node_fields if key in item}
         node["device_binding_configured"] = bool(item.get("device_id"))
         node["device_status"] = infrastructure_states.get(str(item.get("id")))
-        node["telemetry_status"] = "Dati porte presenti" if any(isinstance(port, dict) and str(port.get("node_id")) == str(item.get("id")) for port in raw_ports) else "Nessun dato porte osservato"
+        if str(item.get("type") or "") == "sentinel_host":
+            node["host_local_status"] = host_local_status
+            node["host_external_status"] = str(watchdog.get("raw_status") or watchdog.get("state") or "unknown").lower()
+            node["host_external_source"] = str(watchdog.get("source") or "watchdog esterno")
+        recent_snmp = str(item.get("type") or "") == "switch" and any(
+            isinstance(port, dict) and str(port.get("node_id")) == str(item.get("id")) and port.get("oper_status") in (1, 2)
+            for port in raw_ports
+        )
+        node["snmp_observed"] = recent_snmp
+        node["telemetry_status"] = (
+            "Stato SNMP osservato negli ultimi 10 minuti" if recent_snmp
+            else "Nessuno stato SNMP osservato negli ultimi 10 minuti" if str(item.get("type") or "") == "switch"
+            else "Dati porte presenti" if any(isinstance(port, dict) and str(port.get("node_id")) == str(item.get("id")) for port in raw_ports)
+            else "Nessun dato porte osservato"
+        )
         clean_nodes.append(node)
     clean = {
         "nodes": clean_nodes,
@@ -973,7 +1009,13 @@ def topology_canvas_payload(topology: Any, devices: list[dict[str, Any]], metric
     if isinstance(raw_ports, list):
         metric_fields = ("node_id", "port_number", "name", "oper_status", "is_up")
         clean_ports = [{key: item.get(key) for key in metric_fields if key in item} for item in raw_ports if isinstance(item, dict)]
-    return {"topology": clean, "devices": devices, "ports": clean_ports}
+    sensor_summary = {
+        "snapshot_available": security.get("available") is True,
+        "generated_at": security.get("generated_at"),
+        "eve_present": security_sensor.get("eve_present") is True,
+        "last_stats_available": isinstance(security_sensor.get("stats"), dict) and bool(security_sensor.get("stats")),
+    }
+    return {"topology": clean, "devices": devices, "ports": clean_ports, "host_status_available": bool(host_status), "security_sensor": sensor_summary}
 
 
 @app.get("/network/ports/{node_id}/{port_number}/configure", response_class=HTMLResponse)
