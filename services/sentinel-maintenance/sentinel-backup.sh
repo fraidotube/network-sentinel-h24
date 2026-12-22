@@ -1,10 +1,11 @@
 #!/bin/sh
 set -eu
 
-CONFIG_ROOT="${CONFIG_ROOT:-/share/Container/network-sentinel-config}"
-BACKUP_ROOT="${BACKUP_ROOT:-/share/Container/network-sentinel-backups}"
-ENV_FILE="$CONFIG_ROOT/config/sentinel.env"
-COMPOSE_FILE="$CONFIG_ROOT/docker-compose.env.yml"
+DATA_ROOT="${SENTINEL_HOST_ROOT:-/share/Container}"
+CONFIG_ROOT="${CONFIG_ROOT:-${SENTINEL_CONFIG_ROOT:-$DATA_ROOT/network-sentinel-config}}"
+BACKUP_ROOT="${BACKUP_ROOT:-${SENTINEL_BACKUP_ROOT:-$DATA_ROOT/network-sentinel-backups}}"
+ENV_FILE="${SENTINEL_ENV_FILE:-$CONFIG_ROOT/config/sentinel.env}"
+COMPOSE_FILE="${SENTINEL_COMPOSE_FILE:-$CONFIG_ROOT/docker-compose.env.yml}"
 MANUAL_INFLUX_DIR="${MANUAL_INFLUX_DIR:-$CONFIG_ROOT/manual-influx-export}"
 TIMESTAMP=$(date '+%Y%m%d-%H%M%S')
 WORK="$BACKUP_ROOT/.work-$TIMESTAMP"
@@ -71,8 +72,8 @@ log "Avvio backup Network Sentinel v2.1"
 
 cp -a "$CONFIG_ROOT/config" "$WORK/config/network-sentinel-config"
 cp -a "$COMPOSE_FILE" "$WORK/config/docker-compose.env.yml"
-cp -a /share/Container/sentinel-telegraf/telegraf.conf "$WORK/config/telegraf.conf"
-cp -a /share/Container/sentinel-fritz-influx/firebase-service-account.json "$WORK/config/firebase-service-account.json"
+cp -a "$DATA_ROOT/sentinel-telegraf/telegraf.conf" "$WORK/config/telegraf.conf"
+cp -a "$DATA_ROOT/sentinel-fritz-influx/firebase-service-account.json" "$WORK/config/firebase-service-account.json"
 chmod_safe -R go-rwx "$WORK/config"
 
 docker ps -a --no-trunc > "$WORK/metadata/docker-ps.txt"
@@ -101,7 +102,7 @@ for c in sentinel-event-monitor sentinel-telegram-bot sentinel-api sentinel-kuma
 done
 
 log "Copia consistente dati applicativi condivisi"
-tar -C /share/Container/sentinel-fritz-influx -czf "$WORK/data/sentinel-shared-data.tar.gz" data
+tar -C "$DATA_ROOT/sentinel-fritz-influx" -czf "$WORK/data/sentinel-shared-data.tar.gz" data
 
 for c in sentinel-fritz-influx sentinel-reachability sentinel-api sentinel-kuma-bridge sentinel-telegram-bot sentinel-event-monitor; do
   start_if_stopped_by_script "$c"
@@ -110,7 +111,7 @@ done
 stop_if_running sentinel-kuma-bridge
 stop_if_running sentinel-uptime-kuma
 log "Copia consistente Uptime Kuma"
-tar -C /share/Container -czf "$WORK/data/uptime-kuma.tar.gz" uptime-kuma
+tar -C "$DATA_ROOT" -czf "$WORK/data/uptime-kuma.tar.gz" uptime-kuma
 start_if_stopped_by_script sentinel-uptime-kuma
 start_if_stopped_by_script sentinel-kuma-bridge
 
@@ -124,7 +125,7 @@ docker run --rm -v "$GRAFANA_VOLUME":/source:ro -v "$WORK/data":/backup alpine:3
 start_if_stopped_by_script sentinel-grafana
 
 log "Copia configurazione persistente InfluxDB"
-tar -C /share/Container/sentinel-metrics -czf "$WORK/data/influxdb-config.tar.gz" influxdb-config
+tar -C "$DATA_ROOT/sentinel-metrics" -czf "$WORK/data/influxdb-config.tar.gz" influxdb-config
 
 (
   cd "$WORK"

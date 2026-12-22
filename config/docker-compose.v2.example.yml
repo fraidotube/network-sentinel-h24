@@ -20,6 +20,10 @@ services:
       INFLUX_TOKEN: "${INFLUX_TELEGRAF_WRITE_TOKEN}"
       INFLUX_ORG: "${INFLUX_ORG}"
       INFLUX_BUCKET: "${INFLUX_BUCKET}"
+      SENTINEL_TELEGRAF_HOSTNAME: "${SENTINEL_TELEGRAF_HOSTNAME}"
+      SENTINEL_HOST_SNMP_ADDRESS: "${SENTINEL_HOST_SNMP_ADDRESS}"
+      SWITCH_ADDRESS: "${SWITCH_ADDRESS}"
+      TELEGRAF_SNMPV3_USERNAME: "${TELEGRAF_SNMPV3_USERNAME}"
       SNMPV3_AUTH_PASSWORD: "${TELEGRAF_SNMPV3_AUTH_PASSWORD}"
       SNMPV3_PRIV_PASSWORD: "${TELEGRAF_SNMPV3_PRIV_PASSWORD}"
       DLINK_SNMP_COMMUNITY: "${TELEGRAF_DLINK_COMMUNITY}"
@@ -221,16 +225,23 @@ services:
   sentinel-maintenance:
     build:
       context: ../services/sentinel-maintenance
-    image: network-sentinel-maintenance:v1.1.1
+    image: network-sentinel-maintenance:v1.1.2
     container_name: sentinel-maintenance
     restart: unless-stopped
     environment:
       SENTINEL_MAINTENANCE_API_KEY: "${SENTINEL_MAINTENANCE_API_KEY}"
+      SENTINEL_HOST_ROOT: "${SENTINEL_HOST_ROOT}"
       SENTINEL_BACKUP_ROOT: "${SENTINEL_HOST_ROOT}/network-sentinel-backups"
+      SENTINEL_CONFIG_ROOT: "${SENTINEL_CONFIG_ROOT}"
+      SENTINEL_ENV_FILE: "${SENTINEL_CONFIG_ROOT}/config/sentinel.env"
+      SENTINEL_COMPOSE_FILE: "${SENTINEL_REPO_ROOT}/config/docker-compose.v2.example.yml"
+      SENTINEL_ENV_HISTORY_DIR: "${SENTINEL_CONFIG_ROOT}/config/history"
       TZ: "${TZ}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - /share/Container:/share/Container
+      - ${SENTINEL_HOST_ROOT}:${SENTINEL_HOST_ROOT}
+      - ${SENTINEL_CONFIG_ROOT}:${SENTINEL_CONFIG_ROOT}
+      - ${SENTINEL_REPO_ROOT}:${SENTINEL_REPO_ROOT}:ro
     expose:
       - "8092"
 

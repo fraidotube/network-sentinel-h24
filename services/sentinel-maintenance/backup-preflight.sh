@@ -1,10 +1,11 @@
 #!/bin/sh
 set -eu
 
-CONFIG_ROOT="${CONFIG_ROOT:-/share/Container/network-sentinel-config}"
-BACKUP_ROOT="${BACKUP_ROOT:-/share/Container/network-sentinel-backups}"
-ENV_FILE="$CONFIG_ROOT/config/sentinel.env"
-COMPOSE_FILE="$CONFIG_ROOT/docker-compose.env.yml"
+DATA_ROOT="${SENTINEL_HOST_ROOT:-/share/Container}"
+CONFIG_ROOT="${CONFIG_ROOT:-${SENTINEL_CONFIG_ROOT:-$DATA_ROOT/network-sentinel-config}}"
+BACKUP_ROOT="${BACKUP_ROOT:-${SENTINEL_BACKUP_ROOT:-$DATA_ROOT/network-sentinel-backups}}"
+ENV_FILE="${SENTINEL_ENV_FILE:-$CONFIG_ROOT/config/sentinel.env}"
+COMPOSE_FILE="${SENTINEL_COMPOSE_FILE:-$CONFIG_ROOT/docker-compose.env.yml}"
 MANUAL_INFLUX_DIR="${MANUAL_INFLUX_DIR:-$CONFIG_ROOT/manual-influx-export}"
 
 fail() { echo "ERRORE: $*" >&2; exit 1; }
@@ -29,12 +30,12 @@ for c in $required_containers; do
 done
 ok "tutti i container previsti sono presenti"
 
-[ -d /share/Container/sentinel-fritz-influx/data ] || fail "directory dati condivisi assente"
-[ -d /share/Container/uptime-kuma ] || fail "directory Uptime Kuma assente"
-[ -f /share/Container/sentinel-telegraf/telegraf.conf ] || fail "telegraf.conf assente"
-[ -f /share/Container/sentinel-fritz-influx/firebase-service-account.json ] || fail "service account Firebase assente"
-[ -d /share/Container/sentinel-metrics/influxdb-data ] || fail "directory persistente InfluxDB assente"
-[ -d /share/Container/sentinel-metrics/influxdb-config ] || fail "directory configurazione InfluxDB assente"
+[ -d "$DATA_ROOT/sentinel-fritz-influx/data" ] || fail "directory dati condivisi assente"
+[ -d "$DATA_ROOT/uptime-kuma" ] || fail "directory Uptime Kuma assente"
+[ -f "$DATA_ROOT/sentinel-telegraf/telegraf.conf" ] || fail "telegraf.conf assente"
+[ -f "$DATA_ROOT/sentinel-fritz-influx/firebase-service-account.json" ] || fail "service account Firebase assente"
+[ -d "$DATA_ROOT/sentinel-metrics/influxdb-data" ] || fail "directory persistente InfluxDB assente"
+[ -d "$DATA_ROOT/sentinel-metrics/influxdb-config" ] || fail "directory configurazione InfluxDB assente"
 ok "percorsi applicativi essenziali presenti"
 
 GRAFANA_VOLUME=$(docker inspect sentinel-grafana --format '{{range .Mounts}}{{if eq .Destination "/var/lib/grafana"}}{{.Name}}{{end}}{{end}}')

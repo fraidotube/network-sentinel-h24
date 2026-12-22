@@ -4,7 +4,7 @@ Ordine di lavoro proposto sulla base delle [fonti](PROJECT_CONTEXT.md#fonti-cons
 
 ## P0 — Chiudere la baseline e la prova locale
 
-1. Completare la revisione dei file candidati al repository pubblico, compresi sorgenti V1 gia' tracciati, configurazioni Firebase e riferimenti infrastrutturali. Verificare manifest e diff; commit/push soltanto nella fase autorizzata.
+1. Baseline Security V2 pubblicata al commit `3ff1f42`; resta una revisione storica separata dei contenuti gia' congelati nella V1 e non si riscrive la storia pubblicata.
 2. Eseguire i test Android V2 sul dispositivo in una fase separata: prima piano di aggiornamento che preservi dati e firma, poi avvio, connessione API, schermate e WireGuard secondo [matrice](TEST_MATRIX.md). La build debug e la compatibilita' del certificato sono gia' verificate; il funzionamento UI non lo e'.
 3. Raccogliere in sola lettura stato V2 attuale di readiness, topologia, servizi e incidenti, evitando di pubblicare identificativi privati. Il gate V1 verde non vale come gate V2.
 
@@ -16,7 +16,7 @@ Ordine di lavoro proposto sulla base delle [fonti](PROJECT_CONTEXT.md#fonti-cons
 
 ## P2 — Riproducibilita' e regressioni
 
-1. Verificare Compose, Telegraf, Suricata, build e provisioning in ambiente isolato. Separare template pubblicabili da configurazione operativa e valutare pin delle immagini terze parti mobili.
+1. Template Compose e percorsi privati sono ora parametrizzati; verificare build e installazione completa su host Linux isolato. Restano da fornire configurazione Telegraf/Suricata e regole specifiche, dipendenze esterne e tag immagine mobili.
 2. Rieseguire la matrice di parita' API/App/Web/Telegram: onboarding, lifecycle, notifiche, controlli Kuma, sicurezza e management. Per azioni con effetti reali usare fixture, staging o autorizzazione mirata.
 3. Verificare backup/restore su ambiente isolato, integrita' dati e rollback. Valutare warning Flutter, test aggiuntivi e firma release come lavori separati.
 

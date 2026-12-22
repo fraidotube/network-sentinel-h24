@@ -1,6 +1,6 @@
 # Contesto e provenienza delle conoscenze
 
-Riconciliazione del 20 dicembre 2026. Network Sentinel H24 osserva rete, servizi e sicurezza, registra incidenti e offre interfacce Android, Web e Telegram. La V1 e' una release congelata; `develop/v2` contiene una baseline V2 locale non ancora committata. Questo documento distingue le prove storiche dallo stato verificato durante il consolidamento.
+Riconciliazione del 22 dicembre 2026. Network Sentinel H24 osserva rete, servizi e sicurezza, registra incidenti e offre interfacce Android, Web e Telegram. La V1 e' una release congelata; la baseline V2 Security e riproducibilita' e' pubblicata su `develop/v2` al commit `3ff1f42`. Questo documento distingue le prove storiche dallo stato verificato durante il consolidamento.
 
 ## Sequenza verificabile
 
@@ -9,7 +9,7 @@ Riconciliazione del 20 dicembre 2026. Network Sentinel H24 osserva rete, servizi
 | 8 agosto 2026: core/app feature freeze | [baseline freeze](freeze/NETWORK_SENTINEL_BASELINE_CORE_AND_APP_FREEZE.md), [manifest app](freeze/APP_FEATURE_FREEZE_MANIFEST.md), copia identica in `Final/network-sentinel-app-feature-freeze-20260808-safe-no-assets/` | Core API 6.26-alpha1, Maintenance 1.0.0, Android 1.0.0+90. La matrice V1 riporta test reali di causalita', Quiet Mode, dati non verificabili e WireGuard. |
 | 9 agosto 2026: V1 finale | [freeze finale](freeze/NETWORK_SENTINEL_V1_FINAL_FROZEN.md), [blocco changelog](../CHANGELOG_V1_FINAL_BLOCK.md), guida V1 finale | Riapertura controllata del piano amministrativo: API 6.27-alpha1, Maintenance 1.1.1, Web Panel 0.15.0-rc1. Gate finale e backup dichiarati verificati nella documentazione storica. Tag `v1.0.0`, commit `f702b73`. |
 | 9 agosto 2026: V2 Alpha3 | `Backup/network-sentinel-v2-alpha3-device-onboarding/.../README_ALPHA3.md` | Onboarding PENDING/REGISTERED/IGNORED su API, Web, Android e Telegram; Event Monitor non modificato nel pacchetto. Lo snapshot Alpha3 non rappresenta la produzione di dicembre. |
-| 20 dicembre 2026: baseline V2 | [baseline produzione](PRODUCTION_BASELINE.md), [manifest](BASELINE_MANIFEST.sha256), [baseline Android](ANDROID_BASELINE.md) | 59 file server recuperati, 48 confrontati con immagini attive; Android `2.0.0+94` dal progetto Flutter originale, build debug riuscita. Nessun deploy, commit o installazione Android nella migrazione. |
+| 20-22 dicembre 2026: baseline V2 | [baseline produzione](PRODUCTION_BASELINE.md), [manifest](BASELINE_MANIFEST.sha256), [baseline Android](ANDROID_BASELINE.md) | 59 file server recuperati, 48 confrontati con immagini attive; Android `2.0.0+94`; pubblicati Security Collector Alpha6, Event Monitor Alpha4 e documentazione/template. |
 
 La documentazione freeze registra **test storici V1**: per esempio porta a monte e conseguenze correlate, critical con ACK distinto da recovery, Quiet Mode senza fermare il monitoring, perdita metriche come `Non verificabile`, e WireGuard manuale/automatico. Queste prove non equivalgono a test runtime V2. La build Android V2 e' stata verificata, ma le schermate, la connessione API e il lifecycle sul telefono non sono ancora stati testati dopo l'importazione.
 
@@ -46,7 +46,7 @@ Le note `Backup/` e `Final/` sono evidenze storiche esterne al repository; i nom
 ## Lacune informative residue
 
 - L'handoff non contiene l'esportazione integrale delle conversazioni. Le note Alpha spesso riportano controlli statici e test consigliati, non output runtime. Per V2 Alpha3 il README descrive un gate onboarding da eseguire, non ne certifica l'esito nel dicembre 2026.
-- Non e' disponibile qui una specifica storica completa dei filtri/alert del Security Sensor e del Security Collector; sono stati verificati sorgenti recuperati e versioni runtime, non i dati end-to-end.
+- Non e' disponibile una specifica storica completa dei filtri/alert Security. Il flusso EVE → Collector/outbox → Event Store e' stato osservato in runtime: 128 UUID corrispondenti e persistenti, tutti `INFO/silent`, coda drenata; l'installazione completa su host nuovo e i criteri CRITICAL restano non validati e disabilitati.
 - Lo stato attuale dell'incidente Kuma, della readiness, della topologia e delle notifiche non e' stato riverificato sul NAS durante questa fase documentale.
 - L'APK installato e la build locale hanno stessa versione numerica e stesso certificato, ma non e' stata verificata l'identita' dei byte ne' l'interfaccia V2 sul telefono.
 - Il codice API gia' presente nel repository contiene default topologici con nomi e indirizzi della rete locale. Non sono stati modificati per il divieto di interventi ai sorgenti; richiedono review di privacy prima di un push pubblico.

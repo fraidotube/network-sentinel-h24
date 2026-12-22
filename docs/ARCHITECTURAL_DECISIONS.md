@@ -41,3 +41,7 @@ La selezione delle policy critiche e' per allowlist esplicita di `signature_id`,
 La lettura EVE usa una directory dedicata ai nuovi file ruotati, separata dai log storici e dagli altri output Suricata. Il Collector dispone di scrittura solo sulla directory EVE dedicata per applicare la retention dei file completamente checkpointati; il file storico `eve.json` resta nel mount di log esistente e non viene modificato o importato. Suricata mantiene output orario con timestamp; il checkpoint del Collector e' per file e offset.
 
 All'avvio, il Collector ricostruisce la copertura visibile dello snapshot dalla coda (max 64 MiB) del file ruotato piu' recente in memoria, con persistenza alert esplicitamente disabilitata. La scansione snapshot non consegna alert; il flusso persistente resta quello ordinario EVE/checkpoint/outbox.
+
+## ADR-09 — Root portabili per l'installazione V2
+
+Il template separa `SENTINEL_REPO_ROOT` (sorgenti/build context), `SENTINEL_HOST_ROOT` (dati persistenti) e `SENTINEL_CONFIG_ROOT` (secret e configurazioni private). Maintenance riceve i tre path esplicitamente e i suoi script di backup li riusano; configurazione reale e archivi restano fuori da Git. I path sono POSIX e devono essere preparati con permessi mirati. Il template non sostituisce configurazione completa Telegraf/Suricata, regole o provisioning esterno; vedere [V2_INSTALLATION](V2_INSTALLATION.md).

@@ -8,7 +8,12 @@
 - Corretto l'initial scan dello snapshot: legge fino a 64 MiB della coda del file EVE ruotato piu' recente e popola solo lo snapshot in memoria (`persist_alert=false`); questa scansione non persiste alert nell'Event Store.
 - Test mirato aggiunto; Collector 17/17 test e Event Monitor 15/15 test superati.
 - Deploy del solo Collector: immagine `sha256:44bfdee2dad0ed15377affaa15507cf14886c0519c8a0f6463f0875413434a07`; stabile per quattro cicli, restart 0. Security API HTTP 200, URLhaus `ok`/fresh, outbox senza pending/overflow.
-- 68 osservazioni Event Store verificate `INFO/silent`, canali vuoti e FCM/Telegram non richiesti; zero warning/critical Security attivi. Nessun altro container ricreato.
+- 128 osservazioni Event Store verificate `INFO/silent`, canali vuoti e FCM/Telegram non richiesti; UUID outbox/Event Store in corrispondenza 128/128, zero warning/critical Security attivi. Nessun altro container ricreato.
+
+### Template di installazione V2
+- Root repository, dati e configurazione privata separati e configurabili; rimossa la dipendenza `/share/Container` dal template Maintenance. I backup usano `SENTINEL_HOST_ROOT` e i contesti Compose restano relativi al checkout.
+- Telegraf usa hostname e agent SNMP da variabili d'ambiente; valori locali non inseriti nel template. Aggiunta [guida installazione V2](docs/V2_INSTALLATION.md).
+- Maintenance sorgente/template `1.1.2`; runtime resta `1.1.1` e non e' stato ricreato. Compose template validato dal parser QNAP con placeholder; nessun servizio avviato.
 
 ### Security Collector 1.1.0-alpha5 / Event Monitor 2.0.0-alpha4
 - Consegna persistente EVE → outbox SQLite → Event Store, deduplica aggregata e checkpoint per file; checkpoint batch per telemetria non-alert e immediato per ogni alert persistito.

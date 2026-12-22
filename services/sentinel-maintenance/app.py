@@ -11,11 +11,12 @@ from typing import Any
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 API_KEY = os.getenv("SENTINEL_MAINTENANCE_API_KEY", "").strip()
-BACKUP_ROOT = Path(os.getenv("SENTINEL_BACKUP_ROOT", "/share/Container/network-sentinel-backups"))
+HOST_ROOT = Path(os.getenv("SENTINEL_HOST_ROOT", "/share/Container"))
+BACKUP_ROOT = Path(os.getenv("SENTINEL_BACKUP_ROOT", str(HOST_ROOT / "network-sentinel-backups")))
 BACKUP_SCRIPT = Path(os.getenv("SENTINEL_BACKUP_SCRIPT", "/opt/network-sentinel/sentinel-backup.sh"))
-CONFIG_ROOT = Path(os.getenv("SENTINEL_CONFIG_ROOT", "/share/Container/network-sentinel-config"))
+CONFIG_ROOT = Path(os.getenv("SENTINEL_CONFIG_ROOT", str(HOST_ROOT / "network-sentinel-config")))
 ENV_FILE = Path(os.getenv("SENTINEL_ENV_FILE", str(CONFIG_ROOT / "config/sentinel.env")))
 COMPOSE_FILE = Path(os.getenv("SENTINEL_COMPOSE_FILE", str(CONFIG_ROOT / "docker-compose.env.yml")))
 ENV_HISTORY_DIR = Path(os.getenv("SENTINEL_ENV_HISTORY_DIR", str(CONFIG_ROOT / "config/history")))
