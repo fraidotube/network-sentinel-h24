@@ -54,8 +54,19 @@ class NetworkTopologyViewTests(unittest.TestCase):
         )
         self.assertEqual(5, payload["topology"]["nodes"][0]["physical_ports"])
         self.assertEqual(0, payload["topology"]["nodes"][0]["ports"])
+        self.assertEqual("Nessun dato porte osservato", payload["topology"]["nodes"][0]["telemetry_status"])
         self.assertEqual("02:00:00:00:00:35", payload["topology"]["port_assignments"][0]["sensor_target_device_id"])
         self.assertEqual(5, payload["topology"]["passive_assignments"][0]["parent_port"])
+
+    def test_canvas_payload_separates_reachability_from_snmp_telemetry(self):
+        payload = web.topology_canvas_payload(
+            {"nodes": [{"id": "switch-fixture", "type": "switch", "snmp_status": "verified"}], "links": [], "port_assignments": []},
+            [], {"ports": [{"node_id": "switch-fixture", "port_number": 1, "oper_status": 1}]},
+        )
+        node = payload["topology"]["nodes"][0]
+        self.assertIsNone(node["device_status"])
+        self.assertEqual("verified", node["snmp_status"])
+        self.assertEqual("Dati porte presenti", node["telemetry_status"])
 
     def test_topology_page_renders_interactive_and_confirmed_controls(self):
         context = {
@@ -75,7 +86,7 @@ class NetworkTopologyViewTests(unittest.TestCase):
         self.assertIn("network-topology-canvas", html)
         self.assertIn("draggable=\"true\"", html)
         self.assertIn("confirm_assignment", html)
-        self.assertIn("topology.js?v=0.23.0-alpha3", html)
+        self.assertIn("topology.js?v=0.23.0-alpha6", html)
         self.assertEqual(html.count("data-topology-assignment-form"), 1)
         self.assertIn("data-assignment-cancel", html)
         self.assertIn("data-topology-auto-layout", html)
@@ -84,6 +95,7 @@ class NetworkTopologyViewTests(unittest.TestCase):
         self.assertIn("Dispositivi non assegnati", html)
         self.assertIn("Binding infrastrutturale", html)
         self.assertIn("Porta fisica", html)
+        self.assertIn("Nascondi Wi-Fi offline", html)
 
     def test_confirmed_assignment_uses_existing_api_and_preserves_policy(self):
         device_reads = 0

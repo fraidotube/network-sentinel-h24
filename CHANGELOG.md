@@ -1,5 +1,13 @@
 # Changelog
 
+## Interactive Network Topology UI — deploy Alpha6 validato 22/12/2026
+
+- Web Panel `0.23.0-alpha6`: altezza mappa dinamica; hint assoluto escluso dalla griglia per non riservare una riga vuota. Drawer compatto/assente se vuoto; filtro persistente per soli Wi-Fi offline, contatori e gruppi riflettono i client visibili, ma il pallino gruppo aggrega tutti i client reali.
+- Stati apparati separano Reachability, configurazione SNMP e presenza di telemetria; valori sconosciuti restano grigi. Nessun impatto su inventario, binding o readiness.
+- Chrome 159 headed/CDP con profilo isolato, fixture 50 client e 2 non assegnati: filtro 50→47, gruppo interamente offline nascosto insieme al link, preferenza mantenuta al reload, client ripristinati alla successiva lettura dati, responsive 390px, drawer vuoto, stati, layout, associazione, errore storage e screenshot PASS. Python Web 10/10 e Node 4/4.
+- Deploy SAFE limitato a `sentinel-web-panel`; quattro health check Alpha6, API essenziali HTTP 200, topologia 4 nodi/3 collegamenti e readiness completa; associazione unmanaged porta 5 e target SPAN presenti. Gli altri container non sono stati ricreati.
+- Il timeout CDP in sandbox è stato isolato: handshake WebSocket completato ma nessuna risposta CDP a `Page.enable`; fuori sandbox lo stesso gate passa. Ripristinato il runner storico che carica direttamente la fixture. La fixture conta i client escludendo l'endpoint sensore.
+
 ## Topology Independence e modello fisico — deploy validato 22/12/2026
 
 - ADR-13 e AGENTS.md rendono vincolante l'indipendenza del core da binding, SNMP e storage topologico.

@@ -17,11 +17,20 @@
   const nodeById = new Map(infra.map((node) => [String(node.id), node]));
   const deviceByMac = new Map(devices.filter((item) => item?.mac).map((item) => [String(item.mac).toUpperCase(), item]));
   const layoutKey = "sentinel.network-topology.layout.v2";
-  const statusNames = { up: "Operativo", online: "Operativo", down: "Non raggiungibile", offline: "Non raggiungibile", pending: "In attesa", power_saving: "Risparmio energetico", unknown: "Non verificabile" };
+  const wifiFilterKey = "sentinel.network-topology.hide-offline-wifi.v1";
+  const statusNames = { up: "Raggiungibile", online: "Raggiungibile", down: "Non raggiungibile", offline: "Non raggiungibile", pending: "In attesa", power_saving: "Risparmio energetico", snmp_available: "SNMP disponibile", snmp_unavailable: "SNMP non disponibile", unknown: "Non verificabile" };
   const typeNames = { sentinel_host: "Host Sentinel", router: "Router", switch: "Switch", unmanaged_switch: "Switch unmanaged", access_point: "Access point", nas: "NAS", pc: "Computer", smartphone: "Smartphone", camera: "Telecamera", device: "Dispositivo" };
   const attachmentNames = { wired: "LAN", wifi: "Wi-Fi", passive: "Segmento unmanaged", sensor: "Collegamento SPAN passivo", infrastructure: "Binding infrastrutturale", none: "Non assegnato" };
   const sourceNames = { automatic: "Automatica", manual: "Manuale confermata", suggested: "Suggerita", unknown: "Origine sconosciuta" };
-  const statusKey = (value) => ({ online: "up", offline: "down", unreachable: "down" }[String(value || "unknown").toLowerCase()] || String(value || "unknown").toLowerCase());
+  const normalizeStatus = (value) => {
+    const raw = String(value || "unknown").trim().toLowerCase().replace(/[ -]+/g, "_");
+    return ({ online: "up", healthy: "up", ok: "up", operational: "up", offline: "down", unreachable: "down", failed: "down", error: "down", disabled: "unknown", unavailable: "unknown", not_available: "unknown", no_data: "unknown", stale: "unknown", unknown: "unknown" })[raw] || (["up", "down", "pending", "power_saving"].includes(raw) ? raw : "unknown");
+  };
+  const statusKey = (value) => ["snmp_available", "snmp_unavailable"].includes(String(value)) ? String(value) : normalizeStatus(value);
+  const infrastructureStatus = (node) => {
+    if (node.device_status) return normalizeStatus(node.device_status);
+    return "unknown";
+  };
   const statusLabel = (value) => statusNames[statusKey(value)] || statusNames.unknown;
   const sourceLabel = (value) => sourceNames[value] || sourceNames.unknown;
   const safeMac = (value) => String(value || "").toUpperCase();
@@ -35,6 +44,8 @@
   };
   const positions = new Map();
   const expandedGroups = new Set();
+  const hideOfflineWifi = (() => { try { return localStorage.getItem(wifiFilterKey) === "true"; } catch { return false; } })();
+  let filterOfflineWifi = hideOfflineWifi;
   let savedLayout = { positions: {}, expanded: [] };
   try {
     const stored = JSON.parse(localStorage.getItem(layoutKey) || "{}");
@@ -120,14 +131,25 @@
   let graphNodes = [];
   let graphEdges = [];
   function refreshVisibleGraph() {
-    graphNodes = baseGraphNodes.filter((item) => item.kind !== "group" || !expandedGroups.has(item.key));
-    graphEdges = baseGraphEdges.filter((edge) => {
+    const visibleChildren = (group) => group.children.filter((child) => !(filterOfflineWifi && child.kind === "wifi" && normalizeStatus(child.device.final_status) === "down"));
+    graphNodes = baseGraphNodes.flatMap((item) => {
+      if (item.kind !== "group") return [item];
+      const children = visibleChildren(item);
+      if (!children.length) return [];
+      const visible = { ...item, children };
+      return expandedGroups.has(item.key) ? [] : [visible];
+    });
+    graphEdges = baseGraphEdges.flatMap((edge) => {
       const item = baseGraphNodes.find((node) => node.id === edge.to && node.kind === "group");
-      return !item || !expandedGroups.has(item.key);
+      if (!item) return [edge];
+      const count = visibleChildren(item).length;
+      return !expandedGroups.has(item.key) && count > 0 ? [{ ...edge, title: `${count} client visibili` }] : [];
     });
     for (const group of groupItems.values()) {
       if (!expandedGroups.has(group.key)) continue;
-      for (const child of group.children) {
+      const children = visibleChildren(group);
+      if (!children.length) continue;
+      for (const child of children) {
         graphNodes.push({ ...child, kind: "device", level: group.level, parentId: group.parentId, linkKind: group.linkKind, groupKey: group.key });
         const label = attachmentPortLabel(child.kind, child.port);
         graphEdges.push({ from: child.parentId, to: child.id, kind: child.kind, enabled: true, title: label || attachmentNames[child.kind], label });
@@ -277,7 +299,8 @@
   function showNode(item) {
     const node = item.node;
     detailHeading(String(node.name || node.id));
-    detailFacts([["Tipo", typeNames[node.type] || node.type || "Apparato"], ["Stato", node.device_status ? statusLabel(node.device_status) : "Non verificabile da Reachability"], ["Modello", node.model || "Non specificato"], ["Posizione", node.location || "Non specificata"], ["Provenienza binding", sourceLabel(node.binding_source)], ["Porte dichiarate", node.ports ?? "Non specificate"]]);
+    const snmpConfig = node.snmp_status === "verified" ? "Configurazione verificata" : node.snmp_status === "not_verified" ? "Configurazione non verificata" : node.snmp_status || "Non dichiarato";
+    detailFacts([["Tipo", typeNames[node.type] || node.type || "Apparato"], ["Reachability", node.device_status ? statusLabel(node.device_status) : "Non disponibile per questo apparato"], ["Configurazione SNMP", snmpConfig], ["Telemetria porte", node.telemetry_status || "Non disponibile"], ["Modello", node.model || "Non specificato"], ["Posizione", node.location || "Non specificata"], ["Provenienza binding", sourceLabel(node.binding_source)], ["Porte dichiarate", node.ports ?? "Non specificate"]]);
     const configured = portAssignments.filter((assignment) => String(assignment.node_id) === String(node.id));
     const observed = ports.filter((port) => String(port.node_id) === String(node.id));
     if (configured.length || observed.length || Number(node.ports) > 0) {
@@ -386,7 +409,7 @@
       const point = positions.get(item.id);
       if (!point) continue;
       const label = item.kind === "infrastructure" ? String(item.node.name || item.node.id) : item.kind === "group" ? `${item.children.length} client` : String(item.device.name || item.mac);
-      const status = item.kind === "infrastructure" ? item.node.device_status || item.node.snmp_status : item.kind === "group" ? "up" : item.device.final_status;
+      const status = item.kind === "infrastructure" ? infrastructureStatus(item.node) : item.kind === "group" ? aggregateGroupStatus(groupItems.get(item.key)?.children || item.children) : item.device.final_status;
       const icon = nodeIcon(item);
       const group = makeSvg("g", { transform: `translate(${point.x} ${point.y})`, class: `topology-node topology-node-${item.kind}`, tabindex: 0, role: "button", "aria-label": `${label}, ${statusLabel(status)}`, "data-node-id": item.id, "data-icon": icon });
       const halo = makeSvg("circle", { cx: 0, cy: 0, r: item.kind === "group" ? 33 : 29, class: "topology-node-halo" }); group.append(halo);
@@ -431,6 +454,18 @@
       nodeLayer.append(group); nodeElements.set(item.id, group);
     }
     renderEdges();
+    updateVisibleCount();
+  }
+  function updateVisibleCount() {
+    const target = document.querySelector("[data-topology-visible-count]");
+    if (!target) return;
+    const visibleMacs = new Set(graphNodes.flatMap((item) => item.kind === "device" ? (item.device.is_security_sensor_endpoint ? [] : [item.mac]) : item.kind === "group" ? item.children.filter((child) => !child.device.is_security_sensor_endpoint).map((child) => child.mac) : []));
+    const linked = graphEdges.length;
+    target.textContent = `Vista: ${graphNodes.filter((item) => item.kind === "infrastructure").length} apparati · ${visibleMacs.size} client · ${linked} collegamenti`;
+  }
+  function aggregateGroupStatus(children) {
+    const states = children.map((child) => normalizeStatus(child.device.final_status));
+    return states.length && states.every((state) => state === states[0]) ? states[0] : "unknown";
   }
   function toggleGroup(item) {
     const key = `${item.parentId}|${item.linkKind}`;
@@ -475,6 +510,16 @@
     automaticLayout(); refreshVisibleGraph(); initializeExpandedPositions(); persistLayout(); renderNodes(); fitToView();
   }
   renderNodes(); fitToView();
+
+  const wifiFilter = document.querySelector("[data-hide-offline-wifi]");
+  if (wifiFilter) {
+    wifiFilter.checked = filterOfflineWifi;
+    wifiFilter.addEventListener("change", () => {
+      filterOfflineWifi = wifiFilter.checked;
+      try { localStorage.setItem(wifiFilterKey, String(filterOfflineWifi)); } catch { /* preference is optional */ }
+      refreshVisibleGraph(); initializeExpandedPositions(); renderNodes(); fitToView();
+    });
+  }
   document.querySelectorAll("[data-topology-zoom]").forEach((button) => button.addEventListener("click", () => {
     const action = button.dataset.topologyZoom;
     if (action === "fit") fitToView();

@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 SERVICE_NAME = "sentinel-web-panel"
-VERSION = "0.23.0-alpha3"
+VERSION = "0.23.0-alpha6"
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("WEB_DATA_DIR", "/data")).resolve()
 DB_PATH = DATA_DIR / "web_panel.db"
@@ -953,12 +953,14 @@ def topology_canvas_payload(topology: Any, devices: list[dict[str, Any]], metric
         str(item.get("parent_node_id") or ""): item.get("final_status")
         for item in devices if item.get("attachment_type") == "infrastructure"
     }
+    raw_ports = metrics.get("ports", []) if isinstance(metrics, dict) else []
     for item in raw.get("nodes", []):
         if not isinstance(item, dict):
             continue
         node = {key: item.get(key) for key in node_fields if key in item}
         node["device_binding_configured"] = bool(item.get("device_id"))
         node["device_status"] = infrastructure_states.get(str(item.get("id")))
+        node["telemetry_status"] = "Dati porte presenti" if any(isinstance(port, dict) and str(port.get("node_id")) == str(item.get("id")) for port in raw_ports) else "Nessun dato porte osservato"
         clean_nodes.append(node)
     clean = {
         "nodes": clean_nodes,
@@ -967,7 +969,6 @@ def topology_canvas_payload(topology: Any, devices: list[dict[str, Any]], metric
         "wireless_assignments": [{key: item.get(key) for key in assignment_fields if key in item} for item in raw.get("wireless_assignments", []) if isinstance(item, dict)],
         "passive_assignments": [{key: item.get(key) for key in (*assignment_fields, "parent_port") if key in item} for item in raw.get("passive_assignments", []) if isinstance(item, dict)],
     }
-    raw_ports = metrics.get("ports", []) if isinstance(metrics, dict) else []
     clean_ports = []
     if isinstance(raw_ports, list):
         metric_fields = ("node_id", "port_number", "name", "oper_status", "is_up")

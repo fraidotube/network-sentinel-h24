@@ -2,9 +2,13 @@
 
 ## Topologia fisica e indipendenza del core — validata runtime
 
-API 7.1-alpha6 e Web 0.23.0-alpha3 sono attivi insieme a Event Monitor 2.0.0-alpha5. I container coinvolti sono running con restart 0; API essenziali HTTP 200 e configuration_ready=true. Cinque porte unmanaged sono dichiarate senza SNMP; il binding manuale del client usa la porta 5. Il target SPAN resta distinto dall'attachment ordinario. Readback: registrazione, policy e servizi invariati. Auto-binding resta disabilitato senza prova affidabile. Android non modificato.
+Web Panel `0.23.0-alpha6`, API `7.1-alpha6` ed Event Monitor `2.0.0-alpha5` attivi; solo il Web è stato ricreato. Quattro health check Alpha6, restart 0 e zero righe recenti ERROR/Traceback/CRITICAL. Readiness completa, topologia runtime 4 nodi/3 collegamenti; porte unmanaged dichiarative, associazione passiva porta 5 e SPAN separato invariati. Il gate Chrome headed/CDP completo, compreso responsive e filtro/recovery, è passato fuori sandbox. Nessun Android o core modificato.
 
-API 30/30, Web 9/9, Event Monitor recovery/security/E2E 9/7/1 e Node 4/4; il trasporto notifica reale non e' coperto dall'E2E sintetico. Un'ultima ripetizione visuale si e' fermata prima delle interazioni per timeout CDP, mentre il precedente gate headed su fixture era passato.
+Nota test runner: il processo Node dentro sandbox completava l'handshake WebSocket ma CDP non restituiva `Page.enable`; lo stesso test fuori sandbox ha completato le interazioni. Il runner usa il metodo storico con fixture caricata direttamente. Nessuna sessione personale Chrome/Edge terminata.
+
+Le note predeploy e precedenti release topologiche restano sotto come storico.
+
+Alla release precedente: API 30/30, Web 9/9, Event Monitor recovery/security/E2E 9/7/1 e Node 4/4; i trasporti notifica reali non erano coperti dall'E2E sintetico. La limitazione CDP è risolta per il gate attuale eseguendo il processo headed fuori sandbox.
 
 ## Topologia fisica e indipendenza del core — snapshot predeploy (superato)
 

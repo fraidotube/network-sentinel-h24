@@ -1,6 +1,16 @@
 # Baseline V2 dei sorgenti di produzione
 
-## Stato runtime dopo il consolidamento topologico — 22 dicembre 2026
+## Stato runtime dopo il perfezionamento UI topologico — 22 dicembre 2026
+
+Web Panel `0.23.0-alpha6` è stato ricostruito e ricreato da solo. Quattro controlli consecutivi `/health` hanno restituito `200` e la versione Alpha6; l'asset topologia servito contiene il filtro Wi-Fi e l'aggregazione stati. Il container è running con restart count zero e nessuna riga recente ERROR/Traceback/CRITICAL. API `7.1-alpha6` ed Event Monitor `2.0.0-alpha5` non sono stati ricreati.
+
+Readback API: topologia 4 nodi/3 collegamenti, cinque porte fisiche unmanaged dichiarate, associazione passiva porta 5 e endpoint SPAN configurato; `core-readiness`, `system-status` e `network-topology` HTTP 200, `configuration_ready=true`, `topology.complete=true`. Nessuna associazione o configurazione fisica è stata cambiata nel deploy UI.
+
+Chrome 159 headed/CDP con profilo temporaneo isolato e fixture: filtro offline, contatori 50→47→25→50, sparizione/ritorno del gruppo e link, preferenza dopo reload, responsive 390px, drawer vuoto, zoom/pan/fit/fullscreen, posizioni, associazione/errore, porte sensor e screenshot PASS. Il runner avviato nel sandbox non riceveva risposte CDP a `Page.enable`; fuori sandbox il gate è passato. La fixture conta i client escludendo l'endpoint sensore.
+
+Rollback Alpha5 pronto con backup locale NAS di Compose/build context e immagine precedente; hash sorgente predeploy verificati. Manifest finale in [TOPOLOGY_RELEASE_MANIFEST](TOPOLOGY_RELEASE_MANIFEST.sha256).
+
+### Snapshot precedente al perfezionamento UI (superato)
 
 Sentinel API 7.1-alpha6, Web Panel 0.23.0-alpha3 ed Event Monitor 2.0.0-alpha5 sono le versioni runtime verificate. Sono stati ricreati soltanto API e Web; tutti risultano running con restart count zero. Health, core-readiness, system-status, network-topology e attention-summary restituiscono HTTP 200; configuration_ready=true.
 

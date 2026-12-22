@@ -22,6 +22,8 @@ test("client groups expand radially on the map and typed nodes expose compact ic
   assert.match(source, /Raggruppa client/);
   assert.match(source, /function refreshVisibleGraph/);
   assert.match(source, /function initializeExpandedPositions/);
+  assert.match(source, /function aggregateGroupStatus/);
+  assert.doesNotMatch(source, /item\.kind === "group" \? "up"/, "group state must reflect its clients");
   for (const kind of ["router", "switch", "access_point", "nas", "pc", "smartphone", "camera", "group"]) {
     assert.ok(source.includes(`topology-glyph-${kind}`) || source.includes(`"${kind}"`), `icon ${kind}`);
   }
@@ -34,6 +36,11 @@ test("map uses LAN/Wi-Fi line styles, dotted dark surface and compact assignment
   assert.match(style, /topology-unassigned-drawer/);
   assert.match(style, /radial-gradient\(rgba\(108,142,184/);
   assert.match(template, /topology-unassigned-drawer/);
+  assert.match(template, /data-hide-offline-wifi/);
+  assert.match(source, /sentinel\.network-topology\.hide-offline-wifi\.v1/);
+  assert.match(source, /child\.kind === "wifi" && normalizeStatus\(child\.device\.final_status\) === "down"/);
+  assert.match(style, /topology-unassigned-drawer\[data-empty="true"\]\{display:none\}/);
+  assert.match(style, /topology-status-unknown\{fill:#8998ab\}/);
 });
 
 test("manual assignment drag/drop remains distinct from node movement", () => {
@@ -46,4 +53,7 @@ test("manual assignment drag/drop remains distinct from node movement", () => {
   assert.match(template, /data-association-open/);
   assert.match(template, /data-assignment-cancel/);
   assert.match(source, /data-temporary-status/);
+  assert.match(source, /SNMP non disponibile/);
+  assert.match(source, /node\.telemetry_status/);
+  assert.match(source, /snmp_available/);
 });

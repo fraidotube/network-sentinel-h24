@@ -16,6 +16,8 @@
       <span><i class="topology-legend-line lan"></i> LAN</span><span><i class="topology-legend-line wifi"></i> Wi-Fi</span><span><i class="topology-legend-line passive"></i> Segmento unmanaged</span><span><i class="topology-legend-line sensor"></i> SPAN passivo</span><span><i class="topology-legend-dot up"></i> Operativo</span><span><i class="topology-legend-dot down"></i> Non raggiungibile</span><span><i class="topology-legend-dot pending"></i> In attesa</span><span><i class="topology-legend-dot unknown"></i> Non verificabile</span>
     </div>
     <div class="topology-actions" role="toolbar" aria-label="Controlli mappa">
+      <label class="topology-filter-control"><input type="checkbox" data-hide-offline-wifi> Nascondi Wi-Fi offline</label>
+      <span class="topology-visible-count" data-topology-visible-count aria-live="polite"></span>
       <button class="topology-control" type="button" data-topology-zoom="out" aria-label="Riduci zoom" title="Riduci zoom">-</button>
       <button class="topology-control" type="button" data-topology-zoom="in" aria-label="Aumenta zoom" title="Aumenta zoom">+</button>
       <button class="topology-control topology-control-label" type="button" data-topology-zoom="fit">Adatta</button>
@@ -32,7 +34,7 @@
     </aside>
     {% if not devices_available %}<div class="topology-overlay-warning">Inventario dispositivi non disponibile</div>{% endif %}
   </div>
-  <details class="topology-unassigned-drawer">
+  <details class="topology-unassigned-drawer" {% if not unassigned_devices %}data-empty="true"{% endif %}>
     <summary><span class="topology-drawer-title"><span class="topology-drawer-icon" aria-hidden="true">+</span><span>Dispositivi non assegnati</span></span><span class="count-chip">{{ unassigned_devices|length }}</span></summary>
     {% if not devices_available %}<p class="muted">Inventario non disponibile; le associazioni non possono essere modificate.</p>
     {% elif not unassigned_devices %}<p class="muted">Nessun dispositivo registrato senza posizione topologica.</p>
@@ -60,7 +62,7 @@
   </details>
 </main>
 <script type="application/json" id="network-topology-data">{{ canvas_data|tojson }}</script>
-<script defer src="/static/topology.js?v=0.23.0-alpha3"></script>
+<script defer src="/static/topology.js?v=0.23.0-alpha6"></script>
 
 <details class="topology-data-drawer"><summary>Telemetria SNMP e configurazioni</summary>
   <div class="topology-summary-metrics">{% for node in nodes %}<a class="button-link" href="/network/nodes/{{ node.id }}/configure">Configura {{ node.name or node.id }}</a>{% endfor %}</div>
