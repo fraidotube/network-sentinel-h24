@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 SERVICE_NAME = "sentinel-web-panel"
-VERSION = "0.20.0-alpha1"
+VERSION = "0.21.0-alpha1"
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("WEB_DATA_DIR", "/data")).resolve()
 DB_PATH = DATA_DIR / "web_panel.db"

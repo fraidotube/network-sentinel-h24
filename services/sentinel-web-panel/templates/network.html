@@ -1,64 +1,81 @@
 {% include "_shell_top.html" %}
-<section class="section-head">
-  <div><p class="eyebrow">RETE</p><h2>Topologia interattiva</h2><p class="muted">Rappresentazione della topologia configurata dal backend. Un collegamento sconosciuto resta sconosciuto.</p></div>
-  <span class="count-chip">{{ nodes|length }} nodi · {{ links|length }} link</span>
+<section class="section-head topology-page-head">
+  <div><p class="eyebrow">RETE</p><h2>Topologia</h2><p class="muted">Mappa delle associazioni configurate. Lo stato ignoto non viene inferito.</p></div>
+  <span class="count-chip">{{ nodes|length }} nodi · {{ links|length }} collegamenti</span>
 </section>
 {% if assignment_message %}<div class="alert {{ 'alert-success' if assignment_ok else 'alert-warning' }}" role="status">{{ assignment_message }}</div>{% endif %}
 {% if rollback_message %}<div class="alert {{ 'alert-success' if rollback_ok else 'alert-warning' }}" role="status">{{ rollback_message }}</div>{% endif %}
-{% if readiness and readiness.topology %}<div class="card topology-readiness"><div class="card-row"><div><p class="card-label">COMPLETEZZA CONFIGURATIVA</p><strong>{{ 'Completa' if readiness.topology.complete else 'Incompleta' }}</strong><p class="muted">La visualizzazione non assegna dispositivi per modificare questo stato.</p></div><span class="state state-{{ 'up' if readiness.topology.complete else 'warning' }}">{{ 'Completa' if readiness.topology.complete else 'Da verificare' }}</span></div></div>{% endif %}
+{% if readiness and readiness.topology %}<div class="topology-readiness-strip"><span class="state state-{{ 'up' if readiness.topology.complete else 'warning' }}">{{ 'Topologia completa' if readiness.topology.complete else 'Configurazione topologica incompleta' }}</span><span class="muted">La mappa non assegna dispositivi automaticamente.</span></div>{% endif %}
 
 {% if not topology_available %}
 <div class="alert alert-warning">Topologia non verificabile: il backend non ha fornito dati.</div>
 {% else %}
-<section class="topology-workspace" aria-label="Topologia di rete e dispositivi non assegnati">
-  <aside class="topology-unassigned card">
-    <div class="card-row"><div><p class="card-label">DISPOSITIVI</p><h3>Non assegnati</h3></div><span class="count-chip">{{ unassigned_devices|length }}</span></div>
+<main class="topology-stage" aria-label="Mappa topologica interattiva">
+  <div class="topology-toolbar">
+    <div class="topology-legend" aria-label="Legenda collegamenti e stato">
+      <span><i class="topology-legend-line lan"></i> LAN</span><span><i class="topology-legend-line wifi"></i> Wi-Fi</span><span><i class="topology-legend-dot up"></i> Operativo</span><span><i class="topology-legend-dot down"></i> Non raggiungibile</span>
+    </div>
+    <div class="topology-actions" role="toolbar" aria-label="Controlli mappa">
+      <button class="topology-control" type="button" data-topology-zoom="out" aria-label="Riduci zoom" title="Riduci zoom">−</button>
+      <button class="topology-control" type="button" data-topology-zoom="in" aria-label="Aumenta zoom" title="Aumenta zoom">+</button>
+      <button class="topology-control topology-control-label" type="button" data-topology-zoom="fit">Adatta</button>
+      <button class="topology-control topology-control-label" type="button" data-topology-auto-layout>Layout automatico</button>
+      <button class="topology-control topology-control-label" type="button" data-topology-fullscreen>Schermo intero</button>
+    </div>
+  </div>
+  <p class="topology-hint">Trascina un nodo per spostarlo. Trascina lo sfondo per scorrere; rotella o pulsanti per lo zoom.</p>
+  <div class="topology-map-frame">
+    <svg id="network-topology-canvas" class="topology-canvas" role="img" aria-label="Mappa radiale dei dispositivi, collegamenti e stati" tabindex="0"><g data-topology-world></g></svg>
+    <aside class="topology-detail-panel" id="topology-detail-panel" aria-live="polite" aria-label="Dettaglio selezione" hidden>
+      <button class="topology-detail-close" type="button" data-topology-details-close aria-label="Chiudi dettaglio">×</button>
+      <div id="topology-details"></div>
+    </aside>
+    {% if not devices_available %}<div class="topology-overlay-warning">Inventario dispositivi non disponibile</div>{% endif %}
+  </div>
+  <details class="topology-unassigned-drawer">
+    <summary><span class="topology-drawer-title"><span class="topology-drawer-icon" aria-hidden="true">＋</span><span>Dispositivi non assegnati</span></span><span class="count-chip">{{ unassigned_devices|length }}</span></summary>
     {% if not devices_available %}<p class="muted">Inventario non disponibile; le associazioni non possono essere modificate.</p>
     {% elif not unassigned_devices %}<p class="muted">Nessun dispositivo registrato senza posizione topologica.</p>
     {% else %}
-      <p class="muted">Trascina un dispositivo sul router/AP Wi‑Fi, su una porta managed o su uno switch unmanaged. Puoi anche scegliere il collegamento manualmente.</p>
-      <div class="topology-unassigned-list">
+    <div class="topology-unassigned-list">
       {% for device in unassigned_devices %}
-        <article class="topology-device-card" draggable="true" data-topology-device="{{ device.mac }}">
-          <strong>{{ device.name }}</strong><span class="state compact state-{{ device.final_status }}">{{ {'up':'Operativo','down':'Non raggiungibile','pending':'In attesa','power_saving':'Risparmio energetico','unknown':'Non verificabile'}.get(device.final_status, 'Non verificabile') }}</span><small>{{ device.mac }}</small>
+      <article class="topology-device-card" draggable="true" data-topology-device="{{ device.mac }}">
+        <span class="topology-device-mini-icon" aria-hidden="true">{{ (device.name[:1] or 'D')|upper }}</span>
+        <span class="topology-device-mini-name">{{ device.name }}</span>
+        <i class="topology-legend-dot {{ device.final_status }}" title="{{ device.final_status }}"></i>
+        <details class="topology-assignment-options">
+          <summary>Associa</summary>
           <form method="post" action="/network/topology/assign" class="topology-assignment-form" data-assignment-form>
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="device_mac" value="{{ device.mac }}">
-            <label class="field-label">Collegamento<select class="select-input" name="attachment_type" required><option value="">Scegli tipo</option><option value="wired">Cablato su porta</option><option value="wifi">Wi‑Fi manuale</option><option value="passive">Segmento unmanaged</option><option value="infrastructure">Binding apparato</option></select></label>
+            <label class="field-label">Collegamento<select class="select-input" name="attachment_type" required><option value="">Scegli tipo</option><option value="wired">LAN cablata</option><option value="wifi">Wi-Fi manuale</option><option value="passive">Segmento unmanaged</option><option value="infrastructure">Apparato</option></select></label>
             <label class="field-label">Apparato<select class="select-input" name="parent_node_id" required><option value="">Scegli apparato</option>{% for node in nodes %}<option value="{{ node.id }}">{{ node.name or node.id }} · {{ node.type }}</option>{% endfor %}</select></label>
-            <label class="field-label">Porta <input class="text-input" type="number" min="1" max="256" name="parent_port" inputmode="numeric" placeholder="Solo cablato"></label>
-            <p class="topology-drop-preview" data-assignment-preview aria-live="polite">Seleziona un collegamento o trascina il dispositivo su una destinazione.</p>
-            <label class="confirm-row"><input type="checkbox" name="confirm_assignment" required> Confermo di aver verificato questa associazione.</label>
-            <button class="primary" type="submit">Salva associazione</button>
+            <label class="field-label">Porta <input class="text-input" type="number" min="1" max="256" name="parent_port" inputmode="numeric" placeholder="Solo LAN"></label>
+            <p class="topology-drop-preview" data-assignment-preview aria-live="polite">Scegli una destinazione sulla mappa o seleziona i campi.</p>
+            <label class="confirm-row"><input type="checkbox" name="confirm_assignment" required> Confermo l'associazione verificata.</label>
+            <button class="primary" type="submit">Salva</button>
           </form>
-        </article>
+        </details>
+      </article>
       {% endfor %}
-      </div>
+    </div>
     {% endif %}
-  </aside>
-
-  <section class="topology-visual card">
-    <div class="card-row topology-toolbar"><div><p class="card-label">MAPPA CONFIGURATA</p><h3>Nodi, collegamenti e porte</h3></div><div class="action-row"><button class="secondary" type="button" data-topology-zoom="out" aria-label="Riduci zoom">−</button><button class="secondary" type="button" data-topology-zoom="in" aria-label="Aumenta zoom">+</button><button class="secondary" type="button" data-topology-zoom="reset">Reimposta vista</button></div></div>
-    <p class="muted topology-help">Trascina lo sfondo per spostarti; usa la rotella o i pulsanti per lo zoom. Seleziona un nodo per vedere porte e stato.</p>
-    <div class="topology-svg-scroll"><svg id="network-topology-canvas" class="topology-canvas" role="img" aria-label="Mappa interattiva della topologia di rete" tabindex="0"><g data-topology-world></g></svg></div>
-    <section class="topology-details" id="topology-details" aria-live="polite"><p class="muted">Seleziona un nodo o un dispositivo per vedere i dettagli.</p></section>
-    {% if metrics_available and metrics %}<details class="topology-metrics"><summary>Riepilogo telemetria SNMP</summary><div class="grid grid-4"><div class="card metric"><span>Porte up</span><strong>{{ metrics.summary.ports_up if metrics.summary else '—' }}</strong></div><div class="card metric"><span>Porte down</span><strong>{{ metrics.summary.ports_down if metrics.summary else '—' }}</strong></div><div class="card metric"><span>Porte libere</span><strong>{{ metrics.summary.ports_free if metrics.summary else '—' }}</strong></div><div class="card metric"><span>Alert porte</span><strong>{{ metrics.summary.ports_alert if metrics.summary else '—' }}</strong></div></div></details>{% else %}<p class="muted">Stato porte SNMP non disponibile; la configurazione resta visibile senza inventare lo stato operativo.</p>{% endif %}
-  </section>
-</section>
+  </details>
+</main>
 <script type="application/json" id="network-topology-data">{{ canvas_data|tojson }}</script>
-<script defer src="/static/topology.js?v=0.20.0-alpha1"></script>
-{% endif %}
+<script defer src="/static/topology.js?v=0.21.0-alpha1"></script>
 
-{% if topology_available %}
-<details class="topology-configured-list"><summary>Elenco configurazioni e porte</summary>
-  <section class="section-head"><div><p class="eyebrow">PORTE</p><h3>Assegnazioni persistite</h3></div></section>
-  <div class="table-card"><div class="table-scroll"><table><thead><tr><th>Nodo</th><th>Porta</th><th>Etichetta</th><th>Ruolo</th><th>Dispositivo</th><th>Provenienza</th><th></th></tr></thead><tbody>
-  {% for a in port_assignments %}<tr><td>{{ a.node_id }}</td><td>{{ a.port }}</td><td>{{ a.label or '—' }}</td><td>{{ a.role or 'access' }}</td><td>{{ a.device_id or a.downstream_node_id or a.upstream_node_id or '—' }}</td><td>{{ {'automatic':'Automatica','manual':'Manuale confermata','suggested':'Suggerita','unknown':'Origine sconosciuta'}.get(a.assignment_source or 'unknown', 'Origine sconosciuta') }}</td><td><a class="button-link" href="/network/ports/{{ a.node_id }}/{{ a.port }}/configure">Configura</a></td></tr>{% endfor %}
+<details class="topology-data-drawer"><summary>Telemetria SNMP e configurazioni</summary>
+  {% if metrics_available and metrics %}<div class="topology-summary-metrics"><span>Porte up <strong>{{ metrics.summary.ports_up if metrics.summary else '—' }}</strong></span><span>Porte down <strong>{{ metrics.summary.ports_down if metrics.summary else '—' }}</strong></span><span>Libere <strong>{{ metrics.summary.ports_free if metrics.summary else '—' }}</strong></span><span>Alert <strong>{{ metrics.summary.ports_alert if metrics.summary else '—' }}</strong></span></div>{% else %}<p class="muted">Telemetria SNMP non disponibile.</p>{% endif %}
+  <p class="muted">Wi-Fi configurati: {{ wireless_assignments|length }} · segmenti passivi: {{ passive_assignments|length }}.</p>
+  <div class="table-card"><div class="table-scroll"><table><thead><tr><th>Apparato</th><th>Porta</th><th>Ruolo</th><th>Associazione</th><th>Provenienza</th><th></th></tr></thead><tbody>
+  {% for a in port_assignments %}<tr><td>{{ a.node_id }}</td><td>{{ a.port }}</td><td>{{ a.role or 'access' }}</td><td>{{ a.device_id or a.downstream_node_id or a.upstream_node_id or '—' }}</td><td>{{ {'automatic':'Automatica','manual':'Manuale confermata','suggested':'Suggerita','unknown':'Origine sconosciuta'}.get(a.assignment_source or 'unknown', 'Origine sconosciuta') }}</td><td><a class="button-link" href="/network/ports/{{ a.node_id }}/{{ a.port }}/configure">Configura</a></td></tr>{% endfor %}
   </tbody></table></div></div>
-  <p class="muted">Wi‑Fi configurati: {{ wireless_assignments|length }} · Segmenti passivi: {{ passive_assignments|length }}. Le associazioni storiche senza provenienza esplicita risultano “Origine sconosciuta”.</p>
 </details>
 {% endif %}
 
-<section class="section-head"><div><p class="eyebrow">STORICO</p><h2>Versioni topologia</h2><p class="muted">Configurazioni precedenti, ripristinabili con conferma testuale.</p></div></section>
+<details class="topology-data-drawer"><summary>Storico topologia</summary>
 {% if not history_available %}<div class="alert alert-warning">Storico non verificabile.</div>{% elif not history %}<p class="muted">Nessuna versione precedente disponibile.</p>{% else %}
-<div class="event-list">{% for h in history|reverse %}<article class="card"><div class="card-row"><div><p class="card-label">VERSIONE {{ h.version }}</p><h3>{{ format_datetime(h.updated_at, 'Versione topologia') }}</h3><p class="muted">{{ h.nodes|length if h.nodes is sequence else '—' }} nodi · {{ h.links|length if h.links is sequence else '—' }} link</p></div><form class="ack-form" method="post" action="/network/topology/rollback/{{ h.version }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label>Digita <strong>RIPRISTINA {{ h.version }}</strong><input class="text-input" name="confirm_action" autocomplete="off" required></label><button class="danger-button" type="submit">Ripristina</button></form></div></article>{% endfor %}</div>{% endif %}
+<div class="event-list">{% for h in history|reverse %}<article class="card"><div class="card-row"><div><p class="card-label">VERSIONE {{ h.version }}</p><h3>{{ format_datetime(h.updated_at, 'Versione topologia') }}</h3><p class="muted">{{ h.nodes|length if h.nodes is sequence else '—' }} nodi · {{ h.links|length if h.links is sequence else '—' }} collegamenti</p></div><form class="ack-form" method="post" action="/network/topology/rollback/{{ h.version }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label>Digita <strong>RIPRISTINA {{ h.version }}</strong><input class="text-input" name="confirm_action" autocomplete="off" required></label><button class="danger-button" type="submit">Ripristina</button></form></div></article>{% endfor %}</div>
+{% endif %}
+</details>
 {% include "_shell_bottom.html" %}

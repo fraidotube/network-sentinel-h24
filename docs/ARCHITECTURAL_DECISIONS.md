@@ -53,3 +53,7 @@ Il template separa `SENTINEL_REPO_ROOT` (sorgenti/build context), `SENTINEL_HOST
 I binding portano `assignment_source`: `manual`, `automatic`, `suggested` o `unknown`. Le associazioni storiche prive del campo si presentano come `unknown`; i round-trip dei client precedenti preservano la provenienza dei binding invariati. L'interfaccia attribuisce `manual` soltanto dopo conferma esplicita. Non c'e' discovery automatica in questa release: Reachability fornisce un campo interfaccia ma non l'AP associato; Telegraf raccoglie righe FDB, ma l'API non le espone e la relazione bridge-port/porta fisica e la semantica aging non sono validate. Questi dati non autorizzano auto-binding. Nessun suggerimento viene generato.
 
 La provenienza e' metadato di configurazione, non prova del link fisico o dello stato online. L'assenza del dato resta sconosciuta. Android resta invariato e continua a consumare la stessa topologia API.
+
+## ADR-11 - Presentazione grafica topologia Web V2
+
+Il grafo Web riusa la topologia canonica API: layout, coordinate dei nodi e gruppi di client sono presentazione locale del browser, memorizzata in `localStorage` e separata da binding e link persistenti. Il layout automatico radiale non cambia dati backend; lo spostamento individuale non invia richieste di modifica. Le associazioni continuano a richiedere drag-and-drop, conferma e validazione API. Il raggruppamento riduce l'ingombro ma mantiene il dettaglio dei singoli client selezionabile. Nessun auto-binding e' stato introdotto.

@@ -57,7 +57,11 @@ class NetworkTopologyViewTests(unittest.TestCase):
         self.assertIn("network-topology-canvas", html)
         self.assertIn("draggable=\"true\"", html)
         self.assertIn("confirm_assignment", html)
-        self.assertIn("topology.js?v=0.20.0-alpha1", html)
+        self.assertIn("topology.js?v=0.21.0-alpha1", html)
+        self.assertIn("data-topology-auto-layout", html)
+        self.assertIn("data-topology-fullscreen", html)
+        self.assertIn("topology-detail-panel", html)
+        self.assertIn("Dispositivi non assegnati", html)
 
     def test_confirmed_assignment_uses_existing_api_and_preserves_policy(self):
         async def fake_get(path, authenticated=False):

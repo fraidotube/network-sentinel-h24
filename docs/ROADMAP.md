@@ -26,4 +26,4 @@ Il [backlog V2 originario](roadmap/V2_BACKLOG.md) e la [guida V1](installation/N
 
 ## Topologia interattiva
 
-API `7.1-alpha3` e Web Panel `0.20.0-alpha1` sono distribuiti. API/Web test, Chrome grafico con profilo temporaneo e fixture isolata, e controlli runtime sono passati. Restano fuori l'auto-binding Wi-Fi/LAN per assenza di evidenza affidabile e la modifica della UI Android, esplicitamente fuori perimetro.
+API `7.1-alpha3` e Web Panel `0.21.0-alpha1` sono distribuiti. I test Web, Chrome headed con fixture sintetica da 50 client e controlli runtime sono passati. Posizioni grafiche restano locali e distinte dai binding backend. Restano fuori l'auto-binding Wi-Fi/LAN per assenza di evidenza affidabile e la modifica della UI Android, esplicitamente fuori perimetro.

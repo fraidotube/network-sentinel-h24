@@ -1,8 +1,11 @@
 (() => {
   "use strict";
+
   const svg = document.getElementById("network-topology-canvas");
   const source = document.getElementById("network-topology-data");
-  if (!svg || !source) return;
+  const world = svg?.querySelector("[data-topology-world]");
+  const details = document.getElementById("topology-detail-panel");
+  if (!svg || !source || !world || !details) return;
 
   let data;
   try { data = JSON.parse(source.textContent || "{}"); } catch { return; }
@@ -10,98 +13,117 @@
   const infra = Array.isArray(topology.nodes) ? topology.nodes : [];
   const devices = Array.isArray(data.devices) ? data.devices : [];
   const ports = Array.isArray(data.ports) ? data.ports : [];
-  const assignments = Array.isArray(topology.port_assignments) ? topology.port_assignments : [];
-  const world = svg.querySelector("[data-topology-world]");
-  const details = document.getElementById("topology-details");
-  if (!world || !details) return;
-
-  const ns = "http://www.w3.org/2000/svg";
-  const typeNames = { sentinel_host: "Host Sentinel", router: "Gateway / router", switch: "Switch managed", unmanaged_switch: "Switch unmanaged", access_point: "Access point", device: "Dispositivo" };
-  const attachmentNames = { wired: "Cablato", wifi: "Wi‑Fi", passive: "Segmento unmanaged", infrastructure: "Apparato", none: "Non assegnato" };
-  const sourceNames = { automatic: "Automatica", manual: "Manuale confermata", suggested: "Suggerita — da confermare", unknown: "Origine sconosciuta" };
-  const statusNames = { up: "Operativo", online: "Operativo", down: "Non raggiungibile", offline: "Non raggiungibile", pending: "In attesa", power_saving: "Risparmio energetico", unknown: "Non verificabile" };
+  const portAssignments = Array.isArray(topology.port_assignments) ? topology.port_assignments : [];
   const nodeById = new Map(infra.map((node) => [String(node.id), node]));
-  const deviceByMac = new Map(devices.map((device) => [String(device.mac).toUpperCase(), device]));
-  const graphNodes = infra.map((node) => ({ id: String(node.id), kind: "infrastructure", node }));
-  const graphById = new Map(graphNodes.map((item) => [item.id, item]));
-  const graphEdges = [];
-  const representedDevices = new Set();
+  const deviceByMac = new Map(devices.filter((item) => item?.mac).map((item) => [String(item.mac).toUpperCase(), item]));
+  const layoutKey = "sentinel.network-topology.layout.v2";
+  const statusNames = { up: "Operativo", online: "Operativo", down: "Non raggiungibile", offline: "Non raggiungibile", pending: "In attesa", power_saving: "Risparmio energetico", unknown: "Non verificabile" };
+  const typeNames = { sentinel_host: "Host Sentinel", router: "Router", switch: "Switch", unmanaged_switch: "Switch unmanaged", access_point: "Access point", nas: "NAS", pc: "Computer", smartphone: "Smartphone", camera: "Telecamera", device: "Dispositivo" };
+  const attachmentNames = { wired: "LAN", wifi: "Wi-Fi", passive: "Segmento passivo", infrastructure: "Apparato", none: "Non assegnato" };
+  const sourceNames = { automatic: "Automatica", manual: "Manuale confermata", suggested: "Suggerita", unknown: "Origine sconosciuta" };
+  const statusKey = (value) => ({ online: "up", offline: "down", unreachable: "down" }[String(value || "unknown").toLowerCase()] || String(value || "unknown").toLowerCase());
+  const statusLabel = (value) => statusNames[statusKey(value)] || statusNames.unknown;
+  const sourceLabel = (value) => sourceNames[value] || sourceNames.unknown;
+  const safeMac = (value) => String(value || "").toUpperCase();
+  const positions = new Map();
+  const expandedGroups = new Set();
+  let savedLayout = { positions: {}, expanded: [] };
+  try {
+    const stored = JSON.parse(localStorage.getItem(layoutKey) || "{}");
+    if (stored && stored.version === 2) savedLayout = stored;
+  } catch { /* local layout is optional; the backend topology remains authoritative */ }
+  for (const [id, point] of Object.entries(savedLayout.positions || {})) {
+    if (Number.isFinite(point?.x) && Number.isFinite(point?.y)) positions.set(id, { x: point.x, y: point.y });
+  }
+  for (const id of Array.isArray(savedLayout.expanded) ? savedLayout.expanded : []) expandedGroups.add(String(id));
 
+  const entries = new Map();
+  function registerDevice(mac, parentId, kind, sourceName, port = null, label = "") {
+    const id = safeMac(mac);
+    if (!id || !nodeById.has(String(parentId))) return;
+    const device = deviceByMac.get(id) || { mac: id, name: label || "Dispositivo registrato", final_status: "unknown" };
+    entries.set(id, { id: `device:${id}`, mac: id, device, parentId: String(parentId), kind, source: sourceName || "unknown", port, label });
+  }
+  for (const device of devices) {
+    const kind = String(device.attachment_type || "none");
+    if (["wired", "wifi", "passive"].includes(kind)) registerDevice(device.mac, device.parent_node_id, kind, device.assignment_source, device.parent_port, device.name);
+  }
+  for (const item of portAssignments) if (item.device_id) registerDevice(item.device_id, item.node_id, "wired", item.assignment_source, item.port, item.label);
+  for (const item of (topology.wireless_assignments || [])) registerDevice(item.device_id, item.parent_node_id, "wifi", item.assignment_source);
+  for (const item of (topology.passive_assignments || [])) registerDevice(item.device_id, item.parent_node_id, "passive", item.assignment_source);
+
+  const structuralEdges = [];
+  const incoming = new Set();
   for (const link of (Array.isArray(topology.links) ? topology.links : [])) {
     const from = String(link.from_node || "");
     const to = String(link.to_node || "");
     if (nodeById.has(from) && nodeById.has(to)) {
-      graphEdges.push({ from, to, kind: "structural", label: link.from_port ? `Porta ${link.from_port}` : (link.to_port ? `Porta ${link.to_port}` : "Link configurato"), enabled: link.enabled !== false });
+      structuralEdges.push({ from, to, kind: "lan", enabled: link.enabled !== false, title: `${link.from_port ? `Porta ${link.from_port}` : ""}${link.to_port ? ` → porta ${link.to_port}` : ""}`.trim() });
+      incoming.add(to);
     }
   }
 
-  for (const device of devices) {
-    const kind = String(device.attachment_type || "none");
-    const mac = String(device.mac || "").toUpperCase();
-    if (!mac || kind === "none" || kind === "infrastructure") continue;
-    const id = `device:${mac}`;
-    const parent = String(device.parent_node_id || "");
-    graphNodes.push({ id, kind: "device", device });
-    graphById.set(id, graphNodes[graphNodes.length - 1]);
-    representedDevices.add(mac);
-    if (nodeById.has(parent)) graphEdges.push({ from: parent, to: id, kind, label: kind === "wired" && device.parent_port ? `Porta ${device.parent_port}` : attachmentNames[kind] || "Associazione configurata", enabled: true });
-  }
-
-  for (const assignment of assignments) {
-    const mac = String(assignment.device_id || "").toUpperCase();
-    if (!mac || representedDevices.has(mac)) continue;
-    const id = `device:${mac}`;
-    const device = deviceByMac.get(mac) || { mac, name: String(assignment.label || "Dispositivo registrato"), final_status: "unknown", attachment_type: "wired", assignment_source: assignment.assignment_source || "unknown" };
-    graphNodes.push({ id, kind: "device", device });
-    graphById.set(id, graphNodes[graphNodes.length - 1]);
-    representedDevices.add(mac);
-    const parent = String(assignment.node_id || "");
-    if (nodeById.has(parent)) graphEdges.push({ from: parent, to: id, kind: "wired", label: `Porta ${assignment.port}`, enabled: true });
-  }
-
-  for (const collection of [topology.wireless_assignments || [], topology.passive_assignments || []]) {
-    for (const assignment of collection) {
-      const mac = String(assignment.device_id || "").toUpperCase();
-      if (!mac || representedDevices.has(mac)) continue;
-      const kind = collection === topology.wireless_assignments ? "wifi" : "passive";
-      const id = `device:${mac}`;
-      const device = deviceByMac.get(mac) || { mac, name: "Dispositivo registrato", final_status: "unknown", attachment_type: kind, assignment_source: assignment.assignment_source || "unknown" };
-      graphNodes.push({ id, kind: "device", device });
-      graphById.set(id, graphNodes[graphNodes.length - 1]);
-      representedDevices.add(mac);
-      const parent = String(assignment.parent_node_id || "");
-      if (nodeById.has(parent)) graphEdges.push({ from: parent, to: id, kind, label: attachmentNames[kind], enabled: true });
-    }
-  }
-
-  const level = new Map(graphNodes.map((item) => [item.id, 0]));
-  for (let pass = 0; pass < graphNodes.length; pass += 1) {
+  const infraLevel = new Map();
+  const roots = infra.filter((node) => String(node.type) === "sentinel_host");
+  const startNodes = roots.length ? roots : infra.filter((node) => !incoming.has(String(node.id)));
+  for (const node of (startNodes.length ? startNodes : infra.slice(0, 1))) infraLevel.set(String(node.id), 0);
+  for (let pass = 0; pass < infra.length; pass += 1) {
     let changed = false;
-    for (const edge of graphEdges) {
-      const next = Math.min(graphNodes.length, (level.get(edge.from) || 0) + 1);
-      if ((level.get(edge.to) || 0) < next) { level.set(edge.to, next); changed = true; }
+    for (const edge of structuralEdges) {
+      if (infraLevel.has(edge.from) && !infraLevel.has(edge.to)) { infraLevel.set(edge.to, infraLevel.get(edge.from) + 1); changed = true; }
     }
     if (!changed) break;
   }
-  const columns = new Map();
-  for (const item of graphNodes) {
-    const rank = level.get(item.id) || 0;
-    if (!columns.has(rank)) columns.set(rank, []);
-    columns.get(rank).push(item);
-  }
-  const positions = new Map();
-  let maxCount = 1;
-  for (const list of columns.values()) maxCount = Math.max(maxCount, list.length);
-  const height = Math.max(420, maxCount * 145 + 50);
-  for (const [rank, list] of columns) {
-    list.forEach((item, index) => positions.set(item.id, { x: 45 + rank * 285, y: 35 + index * 145 }));
-  }
-  const width = Math.max(900, (Math.max(0, ...columns.keys()) + 1) * 285 + 300);
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  svg.setAttribute("width", String(width));
-  svg.setAttribute("height", String(height));
-  world.replaceChildren();
+  for (const node of infra) if (!infraLevel.has(String(node.id))) infraLevel.set(String(node.id), 1);
 
+  const groups = new Map();
+  for (const entry of entries.values()) {
+    const key = `${entry.parentId}|${entry.kind}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(entry);
+  }
+  const graphNodes = infra.map((node) => ({ id: String(node.id), kind: "infrastructure", node, level: infraLevel.get(String(node.id)) || 0 }));
+  const graphEdges = structuralEdges.slice();
+  for (const [key, children] of groups) {
+    children.sort((a, b) => String(a.device.name || a.mac).localeCompare(String(b.device.name || b.mac), "it"));
+    const parentLevel = infraLevel.get(children[0].parentId) || 0;
+    if (children.length > 1) {
+      const id = `group:${key}`;
+      graphNodes.push({ id, kind: "group", children, parentId: children[0].parentId, linkKind: children[0].kind, level: parentLevel + 1 });
+      graphEdges.push({ from: children[0].parentId, to: id, kind: children[0].kind, enabled: true, title: `${children.length} client` });
+    } else {
+      for (const child of children) {
+        graphNodes.push({ ...child, kind: "device", level: parentLevel + 1 });
+        graphEdges.push({ from: child.parentId, to: child.id, kind: child.kind, enabled: true, title: child.kind === "wired" && child.port ? `Porta ${child.port}` : attachmentNames[child.kind] });
+      }
+    }
+  }
+  const graphById = new Map(graphNodes.map((item) => [item.id, item]));
+
+  function automaticLayout() {
+    const rings = new Map();
+    for (const item of graphNodes) {
+      if (!rings.has(item.level)) rings.set(item.level, []);
+      rings.get(item.level).push(item);
+    }
+    for (const [level, list] of rings) {
+      list.sort((a, b) => a.id.localeCompare(b.id));
+      if (level === 0 && list.length === 1) { positions.set(list[0].id, { x: 0, y: 0 }); continue; }
+      const radius = Math.max(230 * Math.max(level, 1), list.length * 118 / (2 * Math.PI));
+      const offset = level % 2 ? -Math.PI / 2 : -Math.PI / 2 + Math.PI / Math.max(list.length, 2);
+      list.forEach((item, index) => {
+        const angle = offset + index * (Math.PI * 2 / list.length);
+        positions.set(item.id, { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius });
+      });
+    }
+  }
+  automaticLayout();
+  for (const [id, point] of Object.entries(savedLayout.positions || {})) {
+    if (graphById.has(id) && Number.isFinite(point?.x) && Number.isFinite(point?.y)) positions.set(id, { x: point.x, y: point.y });
+  }
+  for (const id of [...positions.keys()]) if (!graphById.has(id)) positions.delete(id);
+
+  const ns = "http://www.w3.org/2000/svg";
   const makeSvg = (name, attrs = {}) => {
     const element = document.createElementNS(ns, name);
     for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, String(value));
@@ -113,111 +135,300 @@
     element.textContent = text;
     return element;
   };
-  const sourceLabel = (value) => sourceNames[value] || sourceNames.unknown;
-  const stateLabel = (value) => statusNames[value] || statusNames.unknown;
-
-  for (const edge of graphEdges) {
-    const a = positions.get(edge.from);
-    const b = positions.get(edge.to);
-    if (!a || !b) continue;
-    const line = makeSvg("path", { d: `M ${a.x + 212} ${a.y + 44} C ${a.x + 250} ${a.y + 44}, ${b.x - 35} ${b.y + 44}, ${b.x} ${b.y + 44}`, class: `topology-edge topology-edge-${edge.kind}${edge.enabled ? "" : " topology-edge-disabled"}` });
-    line.setAttribute("aria-label", edge.label);
-    world.append(line);
-    const label = makeSvg("text", { x: (a.x + 212 + b.x) / 2, y: (a.y + b.y) / 2 + 34, class: "topology-edge-label" });
-    label.textContent = edge.label;
-    world.append(label);
+  function persistLayout() {
+    try {
+      localStorage.setItem(layoutKey, JSON.stringify({ version: 2, positions: Object.fromEntries(positions), expanded: [...expandedGroups] }));
+    } catch { /* keep interaction usable when browser storage is unavailable */ }
   }
-
+  function screenPoint(event) {
+    const point = svg.createSVGPoint();
+    point.x = event.clientX; point.y = event.clientY;
+    return point.matrixTransform(svg.getScreenCTM().inverse());
+  }
+  function nodeIcon(item) {
+    if (item.kind === "group") return "group";
+    const raw = item.kind === "infrastructure" ? `${item.node.type} ${item.node.model} ${item.node.name}` : `${item.device.model || ""} ${item.device.type || ""} ${item.device.name || ""}`;
+    const text = raw.toLowerCase();
+    if (item.kind === "infrastructure") {
+      if (text.includes("access_point")) return "access_point";
+      if (text.includes("switch") || text.includes("unmanaged")) return "switch";
+      if (text.includes("nas") || text.includes("storage")) return "nas";
+      if (text.includes("sentinel_host")) return "server";
+      if (text.includes("router")) return "router";
+    }
+    if (/camera|telecamera|cctv|cam\b/.test(text)) return "camera";
+    if (/phone|smartphone|android|iphone|mobile/.test(text)) return "smartphone";
+    if (/nas|storage/.test(text)) return "nas";
+    if (/pc|computer|desktop|laptop|notebook/.test(text)) return "pc";
+    if (/access.point|\bap\b/.test(text)) return "access_point";
+    if (/switch/.test(text)) return "switch";
+    if (/router|gateway/.test(text)) return "router";
+    return "device";
+  }
+  function addIcon(group, icon) {
+    const glyph = makeSvg("g", { class: `topology-glyph topology-glyph-${icon}`, "data-icon": icon, "aria-hidden": "true" });
+    if (icon === "router" || icon === "access_point") {
+      glyph.append(makeSvg("path", { d: "M-19 4 H19 M-12 11 H12", class: "glyph-stroke" }));
+      glyph.append(makeSvg("circle", { cx: -12, cy: 4, r: 2, class: "glyph-led" }), makeSvg("circle", { cx: 0, cy: 4, r: 2, class: "glyph-led" }), makeSvg("circle", { cx: 12, cy: 4, r: 2, class: "glyph-led" }));
+      if (icon === "access_point") glyph.append(makeSvg("path", { d: "M-11-8 Q0-18 11-8 M-7-5 Q0-11 7-5", class: "glyph-stroke" }));
+      else glyph.append(makeSvg("path", { d: "M-8-10 L0-16 8-10", class: "glyph-stroke" }));
+    } else if (icon === "switch") {
+      glyph.append(makeSvg("rect", { x: -20, y: -11, width: 40, height: 23, rx: 5, class: "glyph-fill" }));
+      for (let x = -12; x <= 12; x += 8) glyph.append(makeSvg("circle", { cx: x, cy: 1, r: 1.8, class: "glyph-on-fill" }));
+      glyph.append(makeSvg("path", { d: "M-10-5 H10", class: "glyph-detail" }));
+    } else if (icon === "nas" || icon === "server") {
+      for (let y = -13; y <= 7; y += 10) {
+        glyph.append(makeSvg("rect", { x: -17, y, width: 34, height: 8, rx: 2, class: "glyph-fill" }));
+        glyph.append(makeSvg("circle", { cx: 11, cy: y + 4, r: 1.5, class: "glyph-on-fill" }));
+      }
+    } else if (icon === "pc") {
+      glyph.append(makeSvg("rect", { x: -17, y: -14, width: 34, height: 24, rx: 3, class: "glyph-fill" }));
+      glyph.append(makeSvg("path", { d: "M0 10 V15 M-9 16 H9", class: "glyph-stroke" }));
+    } else if (icon === "smartphone") {
+      glyph.append(makeSvg("rect", { x: -11, y: -17, width: 22, height: 35, rx: 5, class: "glyph-fill" }));
+      glyph.append(makeSvg("circle", { cx: 0, cy: 13, r: 1.4, class: "glyph-on-fill" }));
+    } else if (icon === "camera") {
+      glyph.append(makeSvg("path", { d: "M-18-8 H-7 L-3-13 H8 L12-8 H18 V12 H-18 Z", class: "glyph-fill" }));
+      glyph.append(makeSvg("circle", { cx: 1, cy: 2, r: 7, class: "glyph-stroke" }));
+    } else if (icon === "group") {
+      glyph.append(makeSvg("circle", { cx: -8, cy: -6, r: 7, class: "glyph-fill" }), makeSvg("circle", { cx: 8, cy: -6, r: 7, class: "glyph-fill" }));
+      glyph.append(makeSvg("path", { d: "M-20 14 Q-18 2-8 2 Q0 2 0 14 M0 14 Q2 2 10 2 Q19 2 20 14", class: "glyph-stroke" }));
+    } else {
+      glyph.append(makeSvg("path", { d: "M0-19 16-10 16 9 0 18-16 9-16-10 Z", class: "glyph-fill" }));
+      glyph.append(makeSvg("circle", { cx: 0, cy: 0, r: 4, class: "glyph-on-fill" }));
+    }
+    group.append(glyph);
+  }
+  function detailHeading(label) {
+    const header = makeHtml("div", "", "topology-detail-header");
+    header.append(makeHtml("h3", label, "topology-detail-title"));
+    const close = makeHtml("button", "×", "topology-detail-close");
+    close.type = "button"; close.setAttribute("aria-label", "Chiudi dettagli");
+    close.addEventListener("click", () => { details.hidden = true; svg.querySelectorAll(".topology-node.is-selected").forEach((node) => node.classList.remove("is-selected")); });
+    header.append(close); details.replaceChildren(header); details.hidden = false;
+  }
+  function detailFacts(rows) {
+    const list = document.createElement("dl"); list.className = "topology-detail-facts";
+    for (const [label, value] of rows) {
+      const row = document.createElement("div");
+      row.append(makeHtml("dt", label), makeHtml("dd", String(value ?? "Non specificato")));
+      list.append(row);
+    }
+    details.append(list);
+  }
   function showNode(item) {
-    details.replaceChildren();
     const node = item.node;
-    const heading = makeHtml("h3", String(node.name || node.id), "topology-detail-title");
-    details.append(heading);
-    const facts = document.createElement("dl");
-    facts.className = "topology-detail-facts";
-    const values = [["Tipo", typeNames[node.type] || node.type || "Non specificato"], ["Stato apparato", node.device_status ? stateLabel(node.device_status) : "Non verificabile da Reachability"], ["Modello", node.model || "Non specificato"], ["Posizione", node.location || "Non specificata"], ["SNMP", node.snmp_status || "Non verificato"], ["Porte dichiarate", node.ports ?? "Non specificate"]];
-    if (node.device_binding_configured || node.binding_source) values.push(["Provenienza binding dispositivo", sourceLabel(node.binding_source)]);
-    for (const [label, value] of values) { const wrap = document.createElement("div"); wrap.append(makeHtml("dt", label), makeHtml("dd", String(value))); facts.append(wrap); }
-    details.append(facts);
-
-    const physical = ports.filter((port) => String(port.node_id) === String(node.id));
-    const byPort = new Map(physical.map((port) => [Number(port.port_number), port]));
-    const configured = assignments.filter((assignment) => String(assignment.node_id) === String(node.id));
-    if (Number(node.ports) > 0) {
-      const heading = makeHtml("h4", "Porte e stato osservato"); details.append(heading);
+    detailHeading(String(node.name || node.id));
+    detailFacts([["Tipo", typeNames[node.type] || node.type || "Apparato"], ["Stato", node.device_status ? statusLabel(node.device_status) : "Non verificabile da Reachability"], ["Modello", node.model || "Non specificato"], ["Posizione", node.location || "Non specificata"], ["Provenienza binding", sourceLabel(node.binding_source)], ["Porte dichiarate", node.ports ?? "Non specificate"]]);
+    const configured = portAssignments.filter((assignment) => String(assignment.node_id) === String(node.id));
+    const observed = ports.filter((port) => String(port.node_id) === String(node.id));
+    if (configured.length || observed.length || Number(node.ports) > 0) {
+      details.append(makeHtml("h4", "Porte e stato osservato"));
       const list = document.createElement("div"); list.className = "topology-port-list";
-      for (let number = 1; number <= Math.min(Number(node.ports), 256); number += 1) {
-        const row = document.createElement("div"); row.className = "topology-port-row";
-        const config = configured.find((assignment) => Number(assignment.port) === number) || {};
-        if (String(config.role || "access") === "access") { row.dataset.dropNode = String(node.id); row.dataset.dropPort = String(number); }
-        const observed = byPort.get(number);
-        const label = String(config.label || observed?.name || `Porta ${number}`);
-        row.append(makeHtml("strong", `${number} · ${label}`));
-        const relation = config.device_id || config.downstream_node_id || config.upstream_node_id || "Nessuna associazione";
-        row.append(makeHtml("span", String(relation), "muted"));
-        row.append(makeHtml("span", observed ? (observed.oper_status === 1 ? "Link up" : observed.oper_status === 2 ? "Link down" : "Stato non verificabile") : "Telemetria non disponibile", "topology-port-state"));
-        if (config.assignment_source || config.device_id || config.downstream_node_id || config.upstream_node_id) row.append(makeHtml("small", sourceLabel(config.assignment_source)));
+      const count = Math.min(Number(node.ports) || 0, 256);
+      for (let number = 1; number <= count; number += 1) {
+        const cfg = configured.find((row) => Number(row.port) === number) || {};
+        const metric = observed.find((row) => Number(row.port_number) === number);
+        const row = makeHtml("div", "", "topology-port-row");
+        row.dataset.nodeId = String(node.id); row.dataset.port = String(number);
+        row.append(makeHtml("strong", `${number} · ${cfg.label || metric?.name || `Porta ${number}`}`));
+        row.append(makeHtml("span", cfg.device_id || cfg.downstream_node_id || cfg.upstream_node_id || "Nessuna associazione"));
+        row.append(makeHtml("span", metric ? (metric.oper_status === 1 ? "Link up" : metric.oper_status === 2 ? "Link down" : "Stato non verificabile") : "Telemetria non disponibile", "topology-port-state"));
+        row.append(makeHtml("small", sourceLabel(cfg.assignment_source)));
+        if (String(cfg.role || "access") === "access" && !cfg.device_id && !cfg.downstream_node_id && !cfg.upstream_node_id) { row.dataset.dropNode = String(node.id); row.dataset.dropPort = String(number); }
         const link = document.createElement("a"); link.className = "button-link"; link.href = `/network/ports/${encodeURIComponent(node.id)}/${number}/configure`; link.textContent = "Configura"; row.append(link);
         list.append(row);
       }
       details.append(list);
     }
     if (["router", "access_point"].includes(String(node.type))) {
-      const drop = makeHtml("p", "Trascina qui per proporre un’associazione Wi‑Fi manuale a questo apparato; verrà richiesta conferma.", "topology-drop-target");
+      const drop = makeHtml("p", "Associazione Wi-Fi manuale: trascina un dispositivo non assegnato qui e conferma.", "topology-drop-target");
       drop.dataset.dropNode = String(node.id); drop.dataset.dropType = "wifi"; details.append(drop);
     }
     if (String(node.type) === "unmanaged_switch") {
-      const drop = makeHtml("p", "Trascina qui per proporre un’associazione manuale al segmento unmanaged; verrà richiesta conferma.", "topology-drop-target");
+      const drop = makeHtml("p", "Associazione manuale al segmento unmanaged: trascina un dispositivo e conferma.", "topology-drop-target");
       drop.dataset.dropNode = String(node.id); drop.dataset.dropType = "passive"; details.append(drop);
     }
   }
-
   function showDevice(item) {
     const device = item.device;
-    details.replaceChildren(makeHtml("h3", String(device.name || device.mac), "topology-detail-title"));
-    const facts = document.createElement("dl"); facts.className = "topology-detail-facts";
-    const values = [["Stato dispositivo", stateLabel(device.final_status)], ["Associazione", attachmentNames[device.attachment_type] || "Configurata"], ["Provenienza", sourceLabel(device.assignment_source)], ["Apparato padre", device.parent_node_name || device.parent_node_id || "Non specificato"], ["Porta", device.parent_port || "Non applicabile"], ["Identificativo", device.mac || "Non disponibile"]];
-    for (const [label, value] of values) { const wrap = document.createElement("div"); wrap.append(makeHtml("dt", label), makeHtml("dd", String(value))); facts.append(wrap); }
-    details.append(facts);
+    detailHeading(String(device.name || device.mac));
+    detailFacts([["Stato dispositivo", statusLabel(device.final_status)], ["Associazione", attachmentNames[item.kind] || "Configurata"], ["Provenienza", sourceLabel(item.source)], ["Apparato padre", nodeById.get(item.parentId)?.name || item.parentId], ["Porta", item.port || "Non applicabile"], ["Identificativo", device.mac || item.mac]]);
+  }
+  function showGroup(item) {
+    const key = `${item.parentId}|${item.linkKind}`;
+    const expanded = expandedGroups.has(key);
+    detailHeading(`${item.children.length} client · ${nodeById.get(item.parentId)?.name || "apparato"}`);
+    details.append(makeHtml("p", "I client sono raggruppati solo per ridurre l'ingombro grafico; il binding di ciascuno resta invariato."));
+    const toggle = makeHtml("button", expanded ? "Comprimi elenco" : "Mostra client", "secondary");
+    toggle.type = "button";
+    toggle.addEventListener("click", () => toggleGroup(item));
+    details.append(toggle);
+    if (expanded) {
+      const list = document.createElement("ul"); list.className = "topology-group-list";
+      for (const entry of item.children) {
+        const row = makeHtml("li", `${entry.device.name || entry.mac} · ${statusLabel(entry.device.final_status)} · ${sourceLabel(entry.source)}`);
+        row.dataset.icon = nodeIcon({ kind: "device", device: entry.device });
+        list.append(row);
+      }
+      details.append(list);
+    }
+  }
+  function selectItem(item, element) {
+    svg.querySelectorAll(".topology-node.is-selected").forEach((node) => node.classList.remove("is-selected"));
+    element.classList.add("is-selected");
+    if (item.kind === "group") showGroup(item);
+    else if (item.kind === "device") showDevice(item);
+    else showNode(item);
   }
 
-  for (const item of graphNodes) {
-    const point = positions.get(item.id);
-    const group = makeSvg("g", { transform: `translate(${point.x} ${point.y})`, class: `topology-node topology-node-${item.kind}`, tabindex: 0, role: "button", "aria-label": item.kind === "device" ? String(item.device.name || item.device.mac) : String(item.node.name || item.node.id) });
-    const rect = makeSvg("rect", { x: 0, y: 0, width: 215, height: 88, rx: 12, class: "topology-node-box" }); group.append(rect);
-    const title = makeSvg("text", { x: 12, y: 25, class: "topology-node-title" }); title.textContent = String(item.kind === "device" ? (item.device.name || item.device.mac) : (item.node.name || item.node.id)); group.append(title);
-    const subtype = makeSvg("text", { x: 12, y: 47, class: "topology-node-subtitle" }); subtype.textContent = item.kind === "device" ? attachmentNames[item.device.attachment_type] || "Dispositivo" : typeNames[item.node.type] || String(item.node.type || "Apparato"); group.append(subtype);
-    const state = makeSvg("text", { x: 12, y: 68, class: "topology-node-state" }); state.textContent = item.kind === "device" ? stateLabel(item.device.final_status) : (item.node.device_status ? stateLabel(item.node.device_status) : `SNMP · ${item.node.snmp_status || "non verificato"}`); group.append(state);
-    const select = () => item.kind === "device" ? showDevice(item) : showNode(item);
-    group.addEventListener("click", select); group.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(); } });
-    if (item.kind === "infrastructure" && ["router", "access_point"].includes(String(item.node.type))) { group.dataset.dropNode = item.id; group.dataset.dropType = "wifi"; }
-    if (item.kind === "infrastructure" && String(item.node.type) === "unmanaged_switch") { group.dataset.dropNode = item.id; group.dataset.dropType = "passive"; }
-    world.append(group);
+  const edgeLayer = makeSvg("g", { class: "topology-edge-layer", "aria-hidden": "true" });
+  const nodeLayer = makeSvg("g", { class: "topology-node-layer" });
+  world.replaceChildren(edgeLayer, nodeLayer);
+  const nodeElements = new Map();
+  function renderEdges() {
+    edgeLayer.replaceChildren();
+    for (const edge of graphEdges) {
+      const a = positions.get(edge.from); const b = positions.get(edge.to);
+      if (!a || !b) continue;
+      const dx = b.x - a.x; const dy = b.y - a.y;
+      const bend = Math.max(-65, Math.min(65, dx * 0.12));
+      const path = makeSvg("path", { d: `M ${a.x} ${a.y} C ${a.x + dx * 0.34 + bend} ${a.y + dy * 0.16}, ${a.x + dx * 0.66 + bend} ${b.y - dy * 0.16}, ${b.x} ${b.y}`, class: `topology-edge topology-edge-${edge.kind}${edge.enabled ? "" : " topology-edge-disabled"}` });
+      path.append(makeSvg("title"));
+      path.querySelector("title").textContent = edge.title || "Collegamento configurato";
+      edgeLayer.append(path);
+    }
   }
+  function renderNodes() {
+    nodeLayer.replaceChildren(); nodeElements.clear();
+    for (const item of graphNodes) {
+      const point = positions.get(item.id);
+      if (!point) continue;
+      const label = item.kind === "infrastructure" ? String(item.node.name || item.node.id) : item.kind === "group" ? `${item.children.length} client` : String(item.device.name || item.mac);
+      const status = item.kind === "infrastructure" ? item.node.device_status || item.node.snmp_status : item.kind === "group" ? "up" : item.device.final_status;
+      const icon = nodeIcon(item);
+      const group = makeSvg("g", { transform: `translate(${point.x} ${point.y})`, class: `topology-node topology-node-${item.kind}`, tabindex: 0, role: "button", "aria-label": `${label}, ${statusLabel(status)}`, "data-node-id": item.id, "data-icon": icon });
+      const halo = makeSvg("circle", { cx: 0, cy: 0, r: item.kind === "group" ? 33 : 29, class: "topology-node-halo" }); group.append(halo);
+      addIcon(group, icon);
+      const dot = makeSvg("circle", { cx: 23, cy: -21, r: 5, class: `topology-status topology-status-${statusKey(status)}` });
+      dot.append(makeSvg("title")); dot.querySelector("title").textContent = statusLabel(status); group.append(dot);
+      const text = makeSvg("text", { x: 0, y: 49, class: "topology-node-name", "text-anchor": "middle" });
+      text.textContent = label.length > 22 ? `${label.slice(0, 21)}…` : label; group.append(text);
+      if (item.kind === "group") {
+        const count = makeSvg("text", { x: 20, y: 24, class: "topology-group-count", "text-anchor": "middle" }); count.textContent = String(item.children.length); group.append(count);
+      }
+      const activate = () => selectItem(item, group);
+      group.addEventListener("click", (event) => { if (!group.dataset.dragged) activate(); delete group.dataset.dragged; });
+      group.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); } });
+      let drag = null;
+      group.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) return;
+        event.stopPropagation();
+        const current = positions.get(item.id);
+        drag = { start: screenPoint(event), original: { ...current }, moved: false };
+        group.setPointerCapture(event.pointerId);
+      });
+      group.addEventListener("pointermove", (event) => {
+        if (!drag) return;
+        const pointNow = screenPoint(event);
+        const dx = pointNow.x - drag.start.x; const dy = pointNow.y - drag.start.y;
+        if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+        drag.moved = true;
+        positions.set(item.id, { x: drag.original.x + dx, y: drag.original.y + dy });
+        group.setAttribute("transform", `translate(${drag.original.x + dx} ${drag.original.y + dy})`);
+        renderEdges();
+      });
+      group.addEventListener("pointerup", () => {
+        if (drag?.moved) { group.dataset.dragged = "true"; persistLayout(); }
+        drag = null;
+      });
+      group.addEventListener("pointercancel", () => { drag = null; });
+      if (item.kind === "infrastructure" && ["router", "access_point"].includes(String(item.node.type))) { group.dataset.dropNode = item.id; group.dataset.dropType = "wifi"; }
+      if (item.kind === "infrastructure" && String(item.node.type) === "unmanaged_switch") { group.dataset.dropNode = item.id; group.dataset.dropType = "passive"; }
+      nodeLayer.append(group); nodeElements.set(item.id, group);
+    }
+    renderEdges();
+  }
+  function toggleGroup(item) {
+    const key = `${item.parentId}|${item.linkKind}`;
+    if (expandedGroups.has(key)) expandedGroups.delete(key); else expandedGroups.add(key);
+    persistLayout(); showGroup(item);
+  }
+  function currentViewBox() {
+    const values = String(svg.getAttribute("viewBox") || "-600 -400 1200 800").trim().split(/[ ,]+/).map(Number);
+    return { x: values[0], y: values[1], width: values[2], height: values[3] };
+  }
+  function setViewBox(view) { svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.width} ${view.height}`); }
+  function fitToView() {
+    if (!positions.size) { setViewBox({ x: -500, y: -350, width: 1000, height: 700 }); return; }
+    const points = [...positions.values()];
+    const minX = Math.min(...points.map((point) => point.x)) - 100;
+    const maxX = Math.max(...points.map((point) => point.x)) + 100;
+    const minY = Math.min(...points.map((point) => point.y)) - 90;
+    const maxY = Math.max(...points.map((point) => point.y)) + 100;
+    let width = Math.max(520, maxX - minX); let height = Math.max(420, maxY - minY);
+    const rect = svg.getBoundingClientRect(); const aspect = rect.width / Math.max(rect.height, 1);
+    if (width / height < aspect) width = height * aspect; else height = width / aspect;
+    const centerX = (minX + maxX) / 2; const centerY = (minY + maxY) / 2;
+    setViewBox({ x: centerX - width / 2, y: centerY - height / 2, width, height });
+  }
+  function zoomAt(event, factor) {
+    const view = currentViewBox();
+    const point = screenPoint(event);
+    const width = Math.max(240, Math.min(8000, view.width * factor));
+    const height = Math.max(180, Math.min(6000, view.height * factor));
+    const rx = (point.x - view.x) / view.width; const ry = (point.y - view.y) / view.height;
+    setViewBox({ x: point.x - rx * width, y: point.y - ry * height, width, height });
+  }
+  function autoLayout() {
+    automaticLayout(); persistLayout(); renderNodes(); fitToView();
+  }
+  renderNodes(); fitToView();
+  document.querySelectorAll("[data-topology-zoom]").forEach((button) => button.addEventListener("click", () => {
+    const action = button.dataset.topologyZoom;
+    if (action === "fit") fitToView();
+    else zoomAt({ clientX: svg.getBoundingClientRect().left + svg.clientWidth / 2, clientY: svg.getBoundingClientRect().top + svg.clientHeight / 2 }, action === "in" ? 0.82 : 1.22);
+  }));
+  document.querySelector("[data-topology-auto-layout]")?.addEventListener("click", autoLayout);
+  document.querySelector("[data-topology-fullscreen]")?.addEventListener("click", () => {
+    const target = document.querySelector(".topology-stage");
+    if (document.fullscreenElement) document.exitFullscreen?.(); else target?.requestFullscreen?.();
+  });
+  document.addEventListener("fullscreenchange", fitToView);
+  svg.addEventListener("wheel", (event) => { event.preventDefault(); zoomAt(event, event.deltaY < 0 ? 0.9 : 1.1); }, { passive: false });
+  let pan = null;
+  svg.addEventListener("pointerdown", (event) => {
+    if (event.target.closest?.(".topology-node")) return;
+    pan = { x: event.clientX, y: event.clientY, view: currentViewBox() };
+    svg.setPointerCapture(event.pointerId); svg.classList.add("is-panning");
+  });
+  svg.addEventListener("pointermove", (event) => {
+    if (!pan) return;
+    const rect = svg.getBoundingClientRect();
+    setViewBox({ ...pan.view, x: pan.view.x - (event.clientX - pan.x) * pan.view.width / Math.max(rect.width, 1), y: pan.view.y - (event.clientY - pan.y) * pan.view.height / Math.max(rect.height, 1) });
+  });
+  const stopPan = () => { pan = null; svg.classList.remove("is-panning"); };
+  svg.addEventListener("pointerup", stopPan); svg.addEventListener("pointercancel", stopPan);
 
-  const cards = new Map(Array.from(document.querySelectorAll("[data-topology-device]")).map((card) => [String(card.dataset.topologyDevice).toUpperCase(), card]));
+  document.querySelectorAll("[data-topology-details-close]").forEach((button) => button.addEventListener("click", () => { details.hidden = true; svg.querySelectorAll(".topology-node.is-selected").forEach((node) => node.classList.remove("is-selected")); }));
+  const cards = new Map(Array.from(document.querySelectorAll("[data-topology-device]")).map((card) => [safeMac(card.dataset.topologyDevice), card]));
   document.addEventListener("dragstart", (event) => {
-    if (event.target.closest?.("form,button,input,select,label")) return;
+    if (event.target.closest?.("form,button,input,select,label,summary")) return;
     const card = event.target.closest?.("[data-topology-device]");
     if (!card || !event.dataTransfer) return;
     event.dataTransfer.setData("text/plain", String(card.dataset.topologyDevice));
-    event.dataTransfer.effectAllowed = "link";
-    card.classList.add("topology-dragging");
+    event.dataTransfer.effectAllowed = "link"; card.classList.add("topology-dragging");
   });
   document.addEventListener("dragend", (event) => event.target.closest?.("[data-topology-device]")?.classList.remove("topology-dragging"));
-  function setTarget(target, mac, kind, nodeId, portNumber = "") {
-    const card = cards.get(String(mac).toUpperCase());
-    const form = card?.querySelector("[data-assignment-form]");
+  function setAssignmentTarget(target, mac, kind, nodeId, portNumber = "") {
+    const card = cards.get(safeMac(mac)); const form = card?.querySelector("[data-assignment-form]");
     if (!form) return;
-    form.elements.attachment_type.value = kind;
-    form.elements.parent_node_id.value = nodeId;
-    form.elements.parent_port.value = portNumber;
+    form.elements.attachment_type.value = kind; form.elements.parent_node_id.value = nodeId; form.elements.parent_port.value = portNumber;
     const preview = form.querySelector("[data-assignment-preview]");
     if (preview) preview.textContent = `Associazione ${attachmentNames[kind]} selezionata su ${nodeById.get(nodeId)?.name || nodeId}${portNumber ? `, porta ${portNumber}` : ""}. Conferma prima di salvare.`;
-    card.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    form.elements.confirm_assignment.focus();
-    target.classList.add("topology-drop-complete");
-    setTimeout(() => target.classList.remove("topology-drop-complete"), 1200);
+    card.closest("details")?.setAttribute("open", ""); card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    form.elements.confirm_assignment.focus(); target.classList.add("topology-drop-complete");
+    window.setTimeout(() => target.classList.remove("topology-drop-complete"), 1200);
   }
   document.addEventListener("dragover", (event) => {
     const target = event.target.closest?.("[data-drop-node]");
@@ -229,33 +440,7 @@
     if (!target) return;
     event.preventDefault(); target.classList.remove("topology-drop-active");
     const mac = event.dataTransfer?.getData("text/plain") || "";
-    if (target.dataset.dropPort) setTarget(target, mac, "wired", target.dataset.dropNode, target.dataset.dropPort);
-    else if (target.dataset.dropType) setTarget(target, mac, target.dataset.dropType, target.dataset.dropNode);
-    else { showNode(graphById.get(target.dataset.dropNode)); }
+    if (target.dataset.dropPort) setAssignmentTarget(target, mac, "wired", target.dataset.dropNode, target.dataset.dropPort);
+    else if (target.dataset.dropType) setAssignmentTarget(target, mac, target.dataset.dropType, target.dataset.dropNode);
   });
-
-  let scale = 1; let panX = 0; let panY = 0; let panStart = null;
-  const applyTransform = () => world.setAttribute("transform", `translate(${panX} ${panY}) scale(${scale})`);
-  const zoom = (direction) => { scale = Math.max(0.45, Math.min(2.4, scale * direction)); applyTransform(); };
-  document.querySelectorAll("[data-topology-zoom]").forEach((button) => button.addEventListener("click", () => {
-    const action = button.dataset.topologyZoom;
-    if (action === "reset") { scale = 1; panX = 0; panY = 0; } else zoom(action === "in" ? 1.15 : 1 / 1.15);
-    applyTransform();
-  }));
-  svg.addEventListener("wheel", (event) => { event.preventDefault(); zoom(event.deltaY < 0 ? 1.08 : 1 / 1.08); }, { passive: false });
-  svg.addEventListener("pointerdown", (event) => {
-    if (event.target.closest?.(".topology-node")) return;
-    panStart = { x: event.clientX, y: event.clientY, panX, panY };
-    svg.setPointerCapture(event.pointerId); svg.classList.add("topology-panning");
-  });
-  svg.addEventListener("pointermove", (event) => {
-    if (!panStart) return;
-    const bounds = svg.getBoundingClientRect();
-    const ratio = width / Math.max(bounds.width, 1);
-    panX = panStart.panX + (event.clientX - panStart.x) * ratio;
-    panY = panStart.panY + (event.clientY - panStart.y) * ratio;
-    applyTransform();
-  });
-  const stopPan = () => { panStart = null; svg.classList.remove("topology-panning"); };
-  svg.addEventListener("pointerup", stopPan); svg.addEventListener("pointercancel", stopPan);
 })();

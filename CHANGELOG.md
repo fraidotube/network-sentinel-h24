@@ -10,6 +10,13 @@
 - Deploy del solo Collector: immagine `sha256:44bfdee2dad0ed15377affaa15507cf14886c0519c8a0f6463f0875413434a07`; stabile per quattro cicli, restart 0. Security API HTTP 200, URLhaus `ok`/fresh, outbox senza pending/overflow.
 - 128 osservazioni Event Store verificate `INFO/silent`, canali vuoti e FCM/Telegram non richiesti; UUID outbox/Event Store in corrispondenza 128/128, zero warning/critical Security attivi. Nessun altro container ricreato.
 
+## Web Panel 0.21.0-alpha1 - 22/12/2026
+
+- Raffinata la topologia grafica con layout radiale, icone compatte per tipologia, nodi spostabili, zoom/pan, fit e fullscreen.
+- Posizioni e gruppi espansi sono salvati solo nel browser, separati dai binding autorevoli API. Client raggruppati e drawer non assegnati richiudibile riducono l'ingombro; dettaglio su selezione.
+- Mantenuti drag/drop con conferma, guard delle porte non-access, linee LAN/Wi-Fi e funzionalita' precedenti. Nessun auto-binding e nessuna modifica Android.
+- Web test 5/5, Node 4/4 e Chrome headed con fixture sintetica da 50 client passati. Deploy del solo Web Panel; API e topologia invariati, quattro health check HTTP 200 e restart count zero.
+
 ### Template di installazione V2
 - Root repository, dati e configurazione privata separati e configurabili; rimossa la dipendenza `/share/Container` dal template Maintenance. I backup usano `SENTINEL_HOST_ROOT` e i contesti Compose restano relativi al checkout.
 - Telegraf usa hostname e agent SNMP da variabili d'ambiente; valori locali non inseriti nel template. Aggiunta [guida installazione V2](docs/V2_INSTALLATION.md).
